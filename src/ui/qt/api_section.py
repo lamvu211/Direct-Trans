@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import time
 import webbrowser
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 
 import shiboken6
 from PySide6.QtCore import Qt
@@ -40,8 +40,7 @@ from ui.qt.widgets import (
     apply_control_height,
 )
 
-API_TEST_WALL_TIMEOUT_SEC = 5.0
-API_TEST_HTTP_TIMEOUT_SEC = 5
+API_TEST_HTTP_TIMEOUT_SEC = 20
 _LABEL_COL = 0
 _FIELD_COL = 1
 _FIELD_SPAN = 1
@@ -496,16 +495,23 @@ class ApiSection(QWidget):
                 return
             if not self._is_alive():
                 return
-            self._set_status(status, message, kind)
-            if shiboken6.isValid(combo):
-                combo.setEnabled(True)
-            for b in (btn_fetch, btn_save, btn_test):
-                if shiboken6.isValid(b):
-                    b.setEnabled(True)
-            self._sync_toolbar_status_from(status)
+            try:
+                self._set_status(status, message, kind)
+                if shiboken6.isValid(combo):
+                    combo.setEnabled(True)
+                for b in (btn_fetch, btn_save, btn_test):
+                    if shiboken6.isValid(b):
+                        b.setEnabled(True)
+                self._sync_toolbar_status_from(status)
+            except Exception:
+                logging.exception("ApiSection API test UI update failed")
 
-        def _call_translate():
-            from translator import GeminiTranslator, GroqTranslator, NvidiaTranslator
+        def _fail_ui(exc: Exception) -> None:
+            short_err = self._format_api_test_error(exc, t_dict)
+            _finish_ui(short_err, "fail")
+
+        def _call_translate() -> tuple[str, int]:
+            from translator import GeminiTranslator, GroqTranslator, NvidiaTranslator, TranslationError
 
             t0 = time.perf_counter()
             http_timeout = API_TEST_HTTP_TIMEOUT_SEC
@@ -530,43 +536,58 @@ class ApiSection(QWidget):
                 raise RuntimeError(f"unsupported provider {provider}")
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
             if not res:
-                raise RuntimeError("empty")
+                raise TranslationError("empty translation", code="PARSE")
             return res, elapsed_ms
 
         def run_test():
             try:
-                with ThreadPoolExecutor(max_workers=1) as pool:
-                    fut = pool.submit(_call_translate)
-                    _res, elapsed_ms = fut.result(timeout=API_TEST_WALL_TIMEOUT_SEC)
+                _, elapsed_ms = _call_translate()
                 if run_id != self._test_generation:
                     return
-                self.config.set_api_key(provider, key)
                 pass_msg = f"{t_dict['test_pass']} - {elapsed_ms}ms"
-                run_on_main(lambda: _finish_ui(pass_msg, "pass"))
-            except FuturesTimeout:
-                if run_id != self._test_generation:
-                    return
-                run_on_main(
-                    lambda: _finish_ui(t_dict.get("test_timeout", "Timeout"), "fail")
-                )
+
+                def _pass_on_main() -> None:
+                    try:
+                        self.config.set_api_key(provider, key)
+                    except Exception:
+                        logging.exception("ApiSection failed to persist API key after test")
+                    _finish_ui(pass_msg, "pass")
+
+                run_on_main(_pass_on_main)
             except Exception as e:
                 if run_id != self._test_generation:
                     return
-                err_msg = str(e)
-                short_err = t_dict["test_fail"]
-                if "429" in err_msg:
-                    short_err = f"{t_dict['test_fail']} (429)"
-                elif "403" in err_msg:
-                    short_err = f"{t_dict['test_fail']} (403)"
-                elif "400" in err_msg:
-                    short_err = f"{t_dict['test_fail']} (400)"
-                elif "timeout" in err_msg.lower():
-                    short_err = t_dict.get("test_timeout", "Timeout")
-                elif "connection" in err_msg.lower():
-                    short_err = t_dict["net_error"]
-                run_on_main(lambda: _finish_ui(short_err, "fail"))
+                logging.warning("API key test failed for %s: %s", provider, e)
+                run_on_main(lambda err=e: _fail_ui(err))
 
-        threading.Thread(target=run_test, daemon=True).start()
+        threading.Thread(target=run_test, daemon=True, name="api-test").start()
+
+    @staticmethod
+    def _format_api_test_error(exc: Exception, t_dict: dict) -> str:
+        from translator import TranslationError
+
+        if isinstance(exc, TranslationError):
+            code = exc.code or ""
+            if code == "HTTP_429":
+                return f"{t_dict['test_fail']} (429)"
+            if code == "HTTP_403":
+                return f"{t_dict['test_fail']} (403)"
+            if code == "HTTP_400":
+                return f"{t_dict['test_fail']} (400)"
+            if code in ("TIMEOUT", "NETWORK"):
+                return t_dict.get("net_error", t_dict["test_fail"])
+        err_msg = str(exc)
+        if "429" in err_msg:
+            return f"{t_dict['test_fail']} (429)"
+        if "403" in err_msg:
+            return f"{t_dict['test_fail']} (403)"
+        if "400" in err_msg:
+            return f"{t_dict['test_fail']} (400)"
+        if "timeout" in err_msg.lower():
+            return t_dict.get("test_timeout", "Timeout")
+        if "connection" in err_msg.lower():
+            return t_dict["net_error"]
+        return t_dict["test_fail"]
 
     def update_ui_language(self, _lang_code: str, _font_family: str | None = None):
         t = self._t()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Callable, Optional
 
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
@@ -24,12 +25,22 @@ class _MainDispatcher(QObject):
 
     @Slot(object, tuple, dict)
     def _run(self, fn: Callable, args: tuple, kwargs: dict) -> None:
-        if fn:
+        if not fn:
+            return
+        try:
             fn(*args, **kwargs)
+        except Exception:
+            logging.exception("run_on_main callback failed")
 
     @Slot(int, object, tuple, dict)
     def _run_delayed(self, delay_ms: int, fn: Callable, args: tuple, kwargs: dict) -> None:
-        QTimer.singleShot(delay_ms, lambda: fn(*args, **kwargs))
+        def _invoke() -> None:
+            try:
+                fn(*args, **kwargs)
+            except Exception:
+                logging.exception("schedule_ms callback failed")
+
+        QTimer.singleShot(delay_ms, _invoke)
 
 
 def set_qt_application(app) -> None:

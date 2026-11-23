@@ -2,6 +2,8 @@
 
 import sys
 
+from PyInstaller.utils.hooks import collect_data_files
+
 sys.path.insert(0, "src")
 from constants import APP_VERSION  # noqa: E402
 
@@ -11,7 +13,11 @@ a = Analysis(
     ['src\\bootstrap.py'],
     pathex=['src'],
     binaries=[],
-    datas=[('src\\assets', 'assets')],
+    datas=[
+        ('src\\assets', 'assets'),
+        *collect_data_files('certifi'),
+        *collect_data_files('charset_normalizer'),
+    ],
     hiddenimports=[
         'pystray._win32',
         'win32clipboard', 'win32con', 'win32api', 'win32gui', 'win32process',
