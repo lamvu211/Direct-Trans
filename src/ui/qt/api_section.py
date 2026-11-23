@@ -8,6 +8,7 @@ import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 
+import shiboken6
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
@@ -219,12 +220,16 @@ class ApiSection(QWidget):
         return None
 
     def _sync_toolbar_status_from(self, panel_status: QLabel):
+        if not shiboken6.isValid(self) or not shiboken6.isValid(panel_status) or not shiboken6.isValid(self._toolbar_status):
+            return
         self._toolbar_status.setText(panel_status.text())
         kind = panel_status.property("statusKind")
         self._toolbar_status.setProperty("statusKind", kind or "")
         self._restyle_status(self._toolbar_status)
 
     def _set_status(self, label: QLabel, text: str, kind: str | None = None):
+        if not shiboken6.isValid(self) or not shiboken6.isValid(label):
+            return
         label.setText(text)
         label.setProperty("statusKind", kind or "")
         self._restyle_status(label)
@@ -339,12 +344,20 @@ class ApiSection(QWidget):
         self.config.set_api_key(provider, key)
         t = self._t()
         self._set_status(status, t["save_success"], None)
-        schedule_ms(1500, lambda: self._set_status(status, "", None))
+
+        def _clear_status():
+            if self._is_alive() and shiboken6.isValid(status):
+                self._set_status(status, "", None)
+
+        schedule_ms(1500, _clear_status)
         if self.on_save_callback:
             self.on_save_callback()
 
     def _is_alive(self) -> bool:
-        return self.window() is not None
+        if not shiboken6.isValid(self):
+            return False
+        win = self.window()
+        return win is not None and shiboken6.isValid(win)
 
     def _fetch_models(
         self, provider, api_key, combo, btn_fetch, btn_save, btn_test, status
@@ -359,9 +372,13 @@ class ApiSection(QWidget):
             preserve = getattr(self.config, f"get_{provider}_model")()
 
         def set_ui(enabled: bool):
+            if not self._is_alive():
+                return
             for b in (btn_fetch, btn_save, btn_test):
-                b.setEnabled(enabled)
-            combo.setEnabled(enabled)
+                if shiboken6.isValid(b):
+                    b.setEnabled(enabled)
+            if shiboken6.isValid(combo):
+                combo.setEnabled(enabled)
 
         failed_text = t.get("load_models_failed", "Load Failed")
         self._set_status(status, t.get("fetching_models", "Fetching..."), None)
@@ -415,7 +432,13 @@ class ApiSection(QWidget):
 
                 run_on_main(done)
             except Exception:
-                run_on_main(lambda: (self._set_status(status, failed_text, "fail"), set_ui(True)))
+                def on_error():
+                    if not self._is_alive():
+                        return
+                    self._set_status(status, failed_text, "fail")
+                    set_ui(True)
+
+                run_on_main(on_error)
 
         threading.Thread(target=fetch, daemon=True).start()
 
@@ -463,28 +486,32 @@ class ApiSection(QWidget):
             b.setEnabled(False)
         combo.setEnabled(False)
 
+        # Capture selected model on the GUI thread before dispatching to worker thread.
+        selected_model = combo.currentText()
+        if selected_model in self._placeholder_combo_texts():
+            selected_model = getattr(self.config, f"get_{provider}_model")()
+
         def _finish_ui(message: str, kind: str | None) -> None:
             if run_id != self._test_generation:
                 return
             if not self._is_alive():
                 return
             self._set_status(status, message, kind)
-            combo.setEnabled(True)
+            if shiboken6.isValid(combo):
+                combo.setEnabled(True)
             for b in (btn_fetch, btn_save, btn_test):
-                b.setEnabled(True)
+                if shiboken6.isValid(b):
+                    b.setEnabled(True)
             self._sync_toolbar_status_from(status)
 
         def _call_translate():
             from translator import GeminiTranslator, GroqTranslator, NvidiaTranslator
 
-            model = combo.currentText()
-            if model in self._placeholder_combo_texts():
-                model = getattr(self.config, f"get_{provider}_model")()
             t0 = time.perf_counter()
             http_timeout = API_TEST_HTTP_TIMEOUT_SEC
             common = dict(
                 api_key=key,
-                model=model,
+                model=selected_model,
                 http_timeout=http_timeout,
             )
             if provider == PROVIDER_GEMINI:

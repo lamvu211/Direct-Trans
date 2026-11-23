@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import ctypes
+from ctypes import wintypes
 import logging
 import os
 import sys
 import threading
 import time
 
+import shiboken6
 from PySide6.QtCore import QEvent, Qt, QTimer, QPoint
 from PySide6.QtGui import QCursor, QFont, QGuiApplication, QIcon, QColor, QIntValidator, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
@@ -63,6 +65,72 @@ _mouse_hook_proc_ref = None
 _click_poll_timer: QTimer | None = None
 _left_button_was_down = False
 _OUR_PROCESS_ID = os.getpid()
+
+LRESULT = ctypes.c_ssize_t
+LowLevelMouseProc = ctypes.WINFUNCTYPE(
+    LRESULT,
+    ctypes.c_int,
+    wintypes.WPARAM,
+    wintypes.LPARAM,
+)
+WinEventProc = ctypes.WINFUNCTYPE(
+    None,
+    wintypes.HANDLE,
+    wintypes.DWORD,
+    wintypes.HWND,
+    wintypes.LONG,
+    wintypes.LONG,
+    wintypes.DWORD,
+    wintypes.DWORD,
+)
+
+
+def _configure_win32_hook_signatures() -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        user32 = ctypes.windll.user32
+        user32.SetWindowsHookExW.argtypes = [
+            ctypes.c_int,
+            LowLevelMouseProc,
+            wintypes.HINSTANCE,
+            wintypes.DWORD,
+        ]
+        user32.SetWindowsHookExW.restype = wintypes.HANDLE
+        user32.CallNextHookEx.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            wintypes.WPARAM,
+            wintypes.LPARAM,
+        ]
+        user32.CallNextHookEx.restype = LRESULT
+        user32.UnhookWindowsHookEx.argtypes = [wintypes.HANDLE]
+        user32.UnhookWindowsHookEx.restype = wintypes.BOOL
+        user32.SetWinEventHook.argtypes = [
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HMODULE,
+            WinEventProc,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.DWORD,
+        ]
+        user32.SetWinEventHook.restype = wintypes.HANDLE
+        user32.UnhookWinEvent.argtypes = [wintypes.HANDLE]
+        user32.UnhookWinEvent.restype = wintypes.BOOL
+        user32.GetForegroundWindow.argtypes = []
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+        user32.GetAsyncKeyState.restype = ctypes.c_short
+    except Exception:
+        logging.debug("Failed to configure Win32 hook signatures", exc_info=True)
+
+
+_configure_win32_hook_signatures()
+
+
+def _is_qt_valid(obj) -> bool:
+    return obj is not None and shiboken6.isValid(obj)
 
 
 class _POINT(ctypes.Structure):
@@ -130,7 +198,7 @@ def _current_foreground_hwnd() -> int:
 
 
 def _any_popup_visible() -> bool:
-    return any(p.window is not None and p.window.isVisible() for p in QtPopupWindow.open_popups)
+    return any(_is_qt_valid(p.window) and p.window.isVisible() for p in QtPopupWindow.open_popups)
 
 
 def _any_popup_in_size_move() -> bool:
@@ -143,15 +211,73 @@ def _screen_lparam(screen_x: int, screen_y: int) -> int:
     return x | (y << 16)
 
 
+def _widget_dpr(widget: QWidget | None) -> float:
+    if _is_qt_valid(widget):
+        try:
+            dpr = float(widget.devicePixelRatioF() or 1.0)
+            if dpr > 0:
+                return dpr
+        except Exception:
+            pass
+    screen = QGuiApplication.primaryScreen()
+    if screen is not None:
+        try:
+            dpr = float(screen.devicePixelRatio() or 1.0)
+            if dpr > 0:
+                return dpr
+        except Exception:
+            pass
+    return 1.0
+
+
+def _physical_to_logical_point(phys_x: int, phys_y: int, widget: QWidget | None = None) -> QPoint:
+    dpr = _widget_dpr(widget)
+    return QPoint(int(round(phys_x / dpr)), int(round(phys_y / dpr)))
+
+
+def _win32_rect_contains(widget: QWidget, phys_x: int, phys_y: int) -> bool | None:
+    """Return True/False if widget has a real Win32 HWND, else None to fall back to Qt geometry."""
+    try:
+        import win32gui
+
+        hwnd = _hwnd_int(widget.winId())
+        if not hwnd or not win32gui.IsWindow(hwnd):
+            return None
+        left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+        return left <= phys_x < right and top <= phys_y < bottom
+    except Exception:
+        return None
+
+
+def _widget_contains_screen_point(
+    widget: QWidget,
+    screen_x: int,
+    screen_y: int,
+    *,
+    is_physical: bool = False,
+) -> bool:
+    if not _is_qt_valid(widget) or not widget.isVisible():
+        return False
+    if is_physical:
+        native_hit = _win32_rect_contains(widget, int(screen_x), int(screen_y))
+        if native_hit is not None:
+            return native_hit
+        logical_pt = _physical_to_logical_point(int(screen_x), int(screen_y), widget)
+        return widget.frameGeometry().contains(logical_pt)
+    return widget.frameGeometry().contains(QPoint(int(screen_x), int(screen_y)))
+
+
 def _popup_win32_hit_test(popup: "QtPopupWindow", screen_x: int, screen_y: int) -> int | None:
     win = popup.window
-    if win is None or not win.isVisible():
+    if not _is_qt_valid(win) or not win.isVisible():
         return None
     try:
         import win32con
         import win32gui
 
         hwnd = int(win.winId())
+        if not win32gui.IsWindow(hwnd):
+            return None
         return int(
             win32gui.SendMessage(
                 hwnd,
@@ -164,22 +290,32 @@ def _popup_win32_hit_test(popup: "QtPopupWindow", screen_x: int, screen_y: int) 
         return None
 
 
-def _screen_point_hits_popup_ui(screen_x: int, screen_y: int) -> bool:
-    """Hit-test in Qt screen coords; includes Win32 resize/caption bands."""
+def _screen_point_hits_popup_ui(
+    screen_x: int,
+    screen_y: int,
+    *,
+    is_physical: bool = False,
+) -> bool:
+    """Hit-test popup & color picker; handles both Qt logical and Win32 physical coords."""
     if _any_popup_in_size_move():
         return True
-    pt = QPoint(int(screen_x), int(screen_y))
     for popup in QtPopupWindow.open_popups:
         win = popup.window
-        if win is not None and win.isVisible():
-            if win.frameGeometry().contains(pt):
+        if _is_qt_valid(win) and win.isVisible():
+            if _widget_contains_screen_point(win, screen_x, screen_y, is_physical=is_physical):
                 return True
-            ht = _popup_win32_hit_test(popup, screen_x, screen_y)
+            if is_physical:
+                phys_x, phys_y = int(screen_x), int(screen_y)
+            else:
+                dpr = _widget_dpr(win)
+                phys_x = int(round(screen_x * dpr))
+                phys_y = int(round(screen_y * dpr))
+            ht = _popup_win32_hit_test(popup, phys_x, phys_y)
             if ht is not None and ht != HTNOWHERE:
                 return True
         picker = getattr(popup, "_color_picker", None)
-        if picker is not None and picker.isVisible():
-            if picker.frameGeometry().contains(pt):
+        if _is_qt_valid(picker) and picker.isVisible():
+            if _widget_contains_screen_point(picker, screen_x, screen_y, is_physical=is_physical):
                 return True
     return False
 
@@ -188,7 +324,7 @@ def _apply_foreground_to_popups(fg_hwnd: int) -> None:
     if not fg_hwnd or not QtPopupWindow.open_popups or not _any_popup_visible():
         return
     for popup in list(QtPopupWindow.open_popups):
-        if popup.window is None or not popup.window.isVisible():
+        if not _is_qt_valid(popup.window) or not popup.window.isVisible():
             continue
         if popup._should_keep_visible_for_foreground(fg_hwnd):
             continue
@@ -208,16 +344,16 @@ def _check_popup_foreground() -> None:
     _apply_foreground_to_popups(_current_foreground_hwnd())
 
 
-def _handle_outside_click(screen_x: int, screen_y: int) -> None:
+def _handle_outside_click(screen_x: int, screen_y: int, *, is_physical: bool = False) -> None:
     if not _any_popup_visible():
         return
     if _any_popup_in_size_move():
         return
     now = time.monotonic()
-    if _screen_point_hits_popup_ui(screen_x, screen_y):
+    if _screen_point_hits_popup_ui(screen_x, screen_y, is_physical=is_physical):
         return
     for popup in list(QtPopupWindow.open_popups):
-        if popup.window is None or not popup.window.isVisible():
+        if not _is_qt_valid(popup.window) or not popup.window.isVisible():
             continue
         if now < getattr(popup, "_outside_click_grace_until", 0.0):
             continue
@@ -234,7 +370,7 @@ def _poll_mouse_for_outside_click() -> None:
     down = bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)
     if down and not _left_button_was_down:
         pos = QCursor.pos()
-        _handle_outside_click(pos.x(), pos.y())
+        _handle_outside_click(pos.x(), pos.y(), is_physical=False)
     _left_button_was_down = down
 
 
@@ -243,13 +379,11 @@ def _mouse_hook_callback(nCode, wParam, lParam):
         if nCode >= 0 and wParam in (WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN):
             info = ctypes.cast(lParam, ctypes.POINTER(_MSLLHOOKSTRUCT)).contents
             x, y = info.pt.x, info.pt.y
-            run_on_main(lambda: _handle_outside_click(x, y))
+            run_on_main(lambda px=x, py=y: _handle_outside_click(px, py, is_physical=True))
     except Exception:
         logging.exception("Low-level mouse hook failed")
     try:
-        import ctypes as _ctypes
-
-        return _ctypes.windll.user32.CallNextHookEx(_mouse_hook_handle, nCode, wParam, lParam)
+        return ctypes.windll.user32.CallNextHookEx(_mouse_hook_handle, nCode, wParam, lParam)
     except Exception:
         return 0
 
@@ -259,14 +393,6 @@ def _ensure_mouse_hook() -> None:
     if _mouse_hook_handle:
         return
     try:
-        from ctypes import wintypes
-
-        LowLevelMouseProc = ctypes.WINFUNCTYPE(
-            ctypes.c_long,
-            ctypes.c_int,
-            wintypes.WPARAM,
-            wintypes.LPARAM,
-        )
         _mouse_hook_proc_ref = LowLevelMouseProc(_mouse_hook_callback)
         _mouse_hook_handle = ctypes.windll.user32.SetWindowsHookExW(
             WH_MOUSE_LL,
@@ -294,19 +420,6 @@ def _ensure_win_event_hook() -> None:
     if _win_event_hook_handle:
         return
     try:
-        import ctypes
-        from ctypes import wintypes
-
-        WinEventProc = ctypes.WINFUNCTYPE(
-            None,
-            wintypes.HANDLE,
-            wintypes.DWORD,
-            wintypes.HWND,
-            wintypes.LONG,
-            wintypes.LONG,
-            wintypes.DWORD,
-            wintypes.DWORD,
-        )
         _win_event_proc_ref = WinEventProc(_win_event_callback)
         _win_event_hook_handle = ctypes.windll.user32.SetWinEventHook(
             EVENT_SYSTEM_FOREGROUND,
@@ -386,7 +499,8 @@ class _ThemedPopupWidget(QWidget):
         super().keyPressEvent(event)
 
     def closeEvent(self, event):
-        self.owner.close()
+        if self.owner is not None and not getattr(self.owner, "_closing", False):
+            self.owner.close()
         event.accept()
 
     def nativeEvent(self, eventType, message):
@@ -443,6 +557,7 @@ class QtPopupWindow:
             "font_decrease_tip": "Giảm cỡ chữ",
             "font_increase_tip": "Tăng cỡ chữ",
             "font_size_edit_tip": "Nhấp để gõ cỡ chữ (9–36)",
+            "err_api_key_msg": "Vui lòng mở Settings để nhập API Key.",
         },
         "en": {
             "title_prefix": "Translate",
@@ -457,6 +572,7 @@ class QtPopupWindow:
             "font_decrease_tip": "Decrease font size",
             "font_increase_tip": "Increase font size",
             "font_size_edit_tip": "Click to type font size (9–36)",
+            "err_api_key_msg": "Please open Settings to enter your API Key.",
         },
         "ko": {
             "title_prefix": "번역",
@@ -471,6 +587,7 @@ class QtPopupWindow:
             "font_decrease_tip": "글자 크기 줄이기",
             "font_increase_tip": "글자 크기 늘리기",
             "font_size_edit_tip": "클릭하여 글자 크기 입력 (9–36)",
+            "err_api_key_msg": "설정에서 API 키를 입력해 주세요.",
         },
         "zh": {
             "title_prefix": "翻译",
@@ -485,6 +602,7 @@ class QtPopupWindow:
             "font_decrease_tip": "减小字号",
             "font_increase_tip": "增大字号",
             "font_size_edit_tip": "点击输入字号 (9–36)",
+            "err_api_key_msg": "请打开设置输入您的 API 密钥。",
         },
         "ja": {
             "title_prefix": "翻訳",
@@ -499,6 +617,7 @@ class QtPopupWindow:
             "font_decrease_tip": "文字サイズを小さく",
             "font_increase_tip": "文字サイズを大きく",
             "font_size_edit_tip": "クリックしてサイズ入力 (9–36)",
+            "err_api_key_msg": "設定画面で API キーを入力してください。",
         },
     }
 
@@ -538,6 +657,7 @@ class QtPopupWindow:
         self._source_root_hwnd: int | None = None
         self._outside_click_grace_until = 0.0
         self._in_size_move = False
+        self._closing = False
 
     def _ui_lang(self) -> str:
         return self.config.data.get("ui_language", "vi") if self.config else "vi"
@@ -565,6 +685,7 @@ class QtPopupWindow:
         selection_state: dict | None = None,
     ):
         self._ensure_app()
+        self._closing = False
         self._error_message = None
         self._popup_focus_engaged = False
         self._outside_click_grace_until = time.monotonic() + _OUTSIDE_CLICK_GRACE_SEC
@@ -808,7 +929,12 @@ class QtPopupWindow:
         self._clamp_window_size()
         win.show()
         self._center_on_work_area(win)
-        QTimer.singleShot(0, lambda w=win: self._center_on_work_area(w))
+        QTimer.singleShot(
+            0,
+            lambda w=win: self._center_on_work_area(w)
+            if self.window is w and _is_qt_valid(w)
+            else None,
+        )
         win.raise_()
         _start_foreground_watch()
 
@@ -996,7 +1122,7 @@ class QtPopupWindow:
 
     def sync_provider_from_config(self, provider_key: str | None = None) -> None:
         """Update combo when provider changes from Settings (no retranslate)."""
-        if not self.provider_combo:
+        if not _is_qt_valid(self.provider_combo):
             return
         key = provider_key or (self.config.get_provider() if self.config else None)
         if not key:
@@ -1091,7 +1217,7 @@ class QtPopupWindow:
         win.move(x, y)
 
     def _is_alive(self) -> bool:
-        return self.window is not None and self.window.isVisible()
+        return _is_qt_valid(self.window) and self.window.isVisible()
 
     def _popup_ui_hwnds(self) -> list[int]:
         hwnds: list[int] = []
@@ -1172,18 +1298,33 @@ class QtPopupWindow:
         self._sync_provider_notice()
         self._sync_action_buttons()
 
+    def _stop_copy_reset_timer(self) -> None:
+        timer = self._copy_reset_timer
+        self._copy_reset_timer = None
+        if _is_qt_valid(timer):
+            try:
+                timer.stop()
+            except Exception:
+                pass
+
     def _copy(self):
-        if self._state != STATE_READY or not self.translated_text or not self.copy_btn:
+        if self._state != STATE_READY or not self.translated_text or not _is_qt_valid(self.copy_btn):
             return
         t = self._t()
         QGuiApplication.clipboard().setText(self.translated_text)
         self.copy_btn.setText(t["copied_feedback"])
-        if self._copy_reset_timer:
-            self._copy_reset_timer.stop()
-        parent = self.window or self.text_widget
+        self._stop_copy_reset_timer()
+        parent = self.window if _is_qt_valid(self.window) else (
+            self.text_widget if _is_qt_valid(self.text_widget) else None
+        )
         self._copy_reset_timer = QTimer(parent)
         self._copy_reset_timer.setSingleShot(True)
-        self._copy_reset_timer.timeout.connect(lambda: self.copy_btn.setText(t["copy_btn"]))
+
+        def _reset_copy_btn():
+            if _is_qt_valid(self.copy_btn):
+                self.copy_btn.setText(t["copy_btn"])
+
+        self._copy_reset_timer.timeout.connect(_reset_copy_btn)
         self._copy_reset_timer.start(1500)
 
     def _replace(self):
@@ -1234,13 +1375,16 @@ class QtPopupWindow:
 
     def dismiss(self) -> None:
         """Hide popup when user clicks away or switches apps; next hotkey creates a new popup."""
+        self._stop_copy_reset_timer()
         if getattr(self, "_color_picker", None):
+            picker = self._color_picker
+            self._color_picker = None
             try:
-                self._color_picker.close()
+                if _is_qt_valid(picker):
+                    picker.close()
             except Exception:
                 pass
-            self._color_picker = None
-        if self.window is not None:
+        if _is_qt_valid(self.window):
             try:
                 self.window.hide()
             except Exception:
@@ -1249,17 +1393,38 @@ class QtPopupWindow:
             _stop_foreground_watch()
 
     def close(self):
-        if self in QtPopupWindow.open_popups:
-            QtPopupWindow.open_popups.remove(self)
-        if self.window:
-            try:
-                self.window.close()
-                self.window.deleteLater()
-            except Exception:
-                pass
+        if self._closing:
+            return
+        self._closing = True
+        try:
+            if self in QtPopupWindow.open_popups:
+                QtPopupWindow.open_popups.remove(self)
+            self._stop_copy_reset_timer()
+            if getattr(self, "_color_picker", None):
+                picker = self._color_picker
+                self._color_picker = None
+                try:
+                    if _is_qt_valid(picker):
+                        picker.close()
+                        picker.deleteLater()
+                except Exception:
+                    pass
+            win = self.window
             self.window = None
-        if not QtPopupWindow.open_popups:
-            _stop_foreground_watch()
+            if _is_qt_valid(win):
+                try:
+                    win.close()
+                except Exception:
+                    pass
+                try:
+                    if _is_qt_valid(win):
+                        win.deleteLater()
+                except Exception:
+                    pass
+            if not QtPopupWindow.open_popups:
+                _stop_foreground_watch()
+        finally:
+            self._closing = False
 
     def restore_visible(self) -> None:
         """Show hidden popup again (e.g. after failed Replace)."""

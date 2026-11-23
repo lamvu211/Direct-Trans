@@ -19,13 +19,85 @@ WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPA
 
 user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.DefWindowProcW.restype = LRESULT
+user32.DestroyWindow.argtypes = [wintypes.HWND]
+user32.DestroyWindow.restype = wintypes.BOOL
+user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.PostMessageW.restype = wintypes.BOOL
+user32.PostQuitMessage.argtypes = [ctypes.c_int]
+user32.PostQuitMessage.restype = None
+user32.SetTimer.argtypes = [wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]
+user32.SetTimer.restype = ctypes.c_size_t
+user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.ShowWindow.restype = wintypes.BOOL
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
+user32.SetWindowPos.restype = wintypes.BOOL
+user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+user32.GetMessageW.restype = ctypes.c_int
+user32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
+user32.TranslateMessage.restype = wintypes.BOOL
+user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+user32.DispatchMessageW.restype = LRESULT
+user32.CreateWindowExW.argtypes = [
+    wintypes.DWORD,
+    wintypes.LPCWSTR,
+    wintypes.LPCWSTR,
+    wintypes.DWORD,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    wintypes.HWND,
+    wintypes.HMENU,
+    wintypes.HINSTANCE,
+    wintypes.LPVOID,
+]
+user32.CreateWindowExW.restype = wintypes.HWND
+if hasattr(user32, "GetDpiForWindow"):
+    user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+    user32.GetDpiForWindow.restype = wintypes.UINT
+
+kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+
 gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
 gdi32.SelectObject.restype = wintypes.HGDIOBJ
+gdi32.CreateFontW.argtypes = [
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_int,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    wintypes.DWORD,
+    wintypes.LPCWSTR,
+]
 gdi32.CreateFontW.restype = wintypes.HFONT
+gdi32.CreateSolidBrush.argtypes = [wintypes.COLORREF]
 gdi32.CreateSolidBrush.restype = wintypes.HBRUSH
+gdi32.CreatePen.argtypes = [ctypes.c_int, ctypes.c_int, wintypes.COLORREF]
 gdi32.CreatePen.restype = wintypes.HPEN
+gdi32.CreateRoundRectRgn.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+gdi32.CreateRoundRectRgn.restype = wintypes.HRGN
+gdi32.SelectClipRgn.argtypes = [wintypes.HDC, wintypes.HRGN]
+gdi32.SelectClipRgn.restype = ctypes.c_int
 gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+gdi32.DeleteObject.restype = wintypes.BOOL
+gdi32.GetStockObject.argtypes = [ctypes.c_int]
 gdi32.GetStockObject.restype = wintypes.HGDIOBJ
+gdi32.SetBkMode.argtypes = [wintypes.HDC, ctypes.c_int]
+gdi32.SetBkMode.restype = ctypes.c_int
+gdi32.SetTextColor.argtypes = [wintypes.HDC, wintypes.COLORREF]
+gdi32.SetTextColor.restype = wintypes.COLORREF
+gdi32.RoundRect.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+gdi32.RoundRect.restype = wintypes.BOOL
+gdi32.Polygon.argtypes = [wintypes.HDC, ctypes.POINTER(wintypes.POINT), ctypes.c_int]
+gdi32.Polygon.restype = wintypes.BOOL
 
 WM_CREATE = 0x0001
 WM_CLOSE = 0x0010
@@ -86,7 +158,7 @@ class WNDCLASSEXW(ctypes.Structure):
         ("cbWndExtra", ctypes.c_int),
         ("hInstance", wintypes.HINSTANCE),
         ("hIcon", wintypes.HICON),
-        ("hCursor", wintypes.HCURSOR),
+        ("hCursor", getattr(wintypes, "HCURSOR", wintypes.HANDLE)),
         ("hbrBackground", wintypes.HBRUSH),
         ("lpszMenuName", wintypes.LPCWSTR),
         ("lpszClassName", wintypes.LPCWSTR),
@@ -105,6 +177,18 @@ class RECT(ctypes.Structure):
 
 user32.FillRect.argtypes = [wintypes.HDC, ctypes.POINTER(RECT), wintypes.HBRUSH]
 user32.FillRect.restype = ctypes.c_int
+user32.RegisterClassExW.argtypes = [ctypes.POINTER(WNDCLASSEXW)]
+user32.RegisterClassExW.restype = wintypes.ATOM
+user32.InvalidateRect.argtypes = [wintypes.HWND, ctypes.POINTER(RECT), wintypes.BOOL]
+user32.InvalidateRect.restype = wintypes.BOOL
+user32.DrawTextW.argtypes = [wintypes.HDC, wintypes.LPCWSTR, ctypes.c_int, ctypes.POINTER(RECT), wintypes.UINT]
+user32.DrawTextW.restype = ctypes.c_int
+user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(RECT)]
+user32.GetClientRect.restype = wintypes.BOOL
+user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(RECT)]
+user32.GetWindowRect.restype = wintypes.BOOL
+user32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
+user32.SystemParametersInfoW.restype = wintypes.BOOL
 
 
 class PAINTSTRUCT(ctypes.Structure):
@@ -116,6 +200,12 @@ class PAINTSTRUCT(ctypes.Structure):
         ("fIncUpdate", wintypes.BOOL),
         ("rgbReserved", ctypes.c_byte * 32),
     ]
+
+
+user32.BeginPaint.argtypes = [wintypes.HWND, ctypes.POINTER(PAINTSTRUCT)]
+user32.BeginPaint.restype = wintypes.HDC
+user32.EndPaint.argtypes = [wintypes.HWND, ctypes.POINTER(PAINTSTRUCT)]
+user32.EndPaint.restype = wintypes.BOOL
 
 
 class TRIVERTEX(ctypes.Structure):
@@ -134,6 +224,17 @@ class GRADIENT_RECT(ctypes.Structure):
         ("UpperLeft", ctypes.c_ulong),
         ("LowerRight", ctypes.c_ulong),
     ]
+
+
+msimg32.GradientFill.argtypes = [
+    wintypes.HDC,
+    ctypes.POINTER(TRIVERTEX),
+    wintypes.ULONG,
+    ctypes.c_void_p,
+    wintypes.ULONG,
+    wintypes.ULONG,
+]
+msimg32.GradientFill.restype = wintypes.BOOL
 
 
 _active: Win32StartupSplash | None = None
@@ -165,6 +266,8 @@ def _window_proc(hwnd, msg, wparam, lparam):
         user32.DestroyWindow(hwnd)
         return 0
     if msg == WM_DESTROY:
+        if inst is not None:
+            inst._destroy_fonts()
         user32.PostQuitMessage(0)
         return 0
     return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -179,7 +282,9 @@ class Win32StartupSplash:
         self._hwnd: int | None = None
         self._percent = _PROGRESS_STEP
         self._closed = False
+        self._state_lock = threading.Lock()
         self._ready = threading.Event()
+        self._closed_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._font_title = None
         self._font_sub = None
@@ -226,39 +331,33 @@ class Win32StartupSplash:
         self._ready.wait(timeout=10.0)
 
     def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        import win32gui
-        hwnd = self._hwnd
+        with self._state_lock:
+            if self._closed:
+                return
+            self._closed = True
+            hwnd = self._hwnd
         if hwnd:
             try:
-                win32gui.PostMessage(hwnd, WM_CLOSE, 0, 0)
+                user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
             except Exception:
                 pass
-            return
-        for _ in range(100):
-            if self._hwnd:
-                try:
-                    win32gui.PostMessage(self._hwnd, WM_CLOSE, 0, 0)
-                except Exception:
-                    pass
-                return
-            time.sleep(0.02)
 
     def wait_until_closed(self, timeout: float = 1.0) -> None:
         """Wait until the splash HWND is gone (after ``close()``)."""
-        deadline = time.monotonic() + max(0.0, timeout)
-        while time.monotonic() < deadline:
-            if self._hwnd is None:
-                return
-            time.sleep(0.02)
+        if self._thread is None:
+            return
+        self._closed_event.wait(timeout=max(0.0, timeout))
 
     def _on_create(self, hwnd: int) -> None:
-        self._hwnd = hwnd
-        if self._closed:
+        with self._state_lock:
+            if self._closed:
+                self._hwnd = None
+                should_destroy = True
+            else:
+                self._hwnd = hwnd
+                should_destroy = False
+        if should_destroy:
             user32.DestroyWindow(hwnd)
-            self._hwnd = None
             self._ready.set()
             return
         self._sync_dpi(hwnd)
@@ -305,25 +404,35 @@ class Win32StartupSplash:
     ) -> None:
         gdi32.SetBkMode(hdc, TRANSPARENT)
         gdi32.SetTextColor(hdc, color)
-        old_font = None
-        if font:
-            old_font = gdi32.SelectObject(hdc, font)
-        rc = RECT(0, top, width, top + height)
-        user32.DrawTextW(hdc, text, -1, ctypes.byref(rc), DT_CENTER | DT_SINGLELINE)
-        if old_font:
-            gdi32.SelectObject(hdc, old_font)
+        old_font = gdi32.SelectObject(hdc, font) if font else None
+        try:
+            rc = RECT(0, top, width, top + height)
+            user32.DrawTextW(hdc, text, -1, ctypes.byref(rc), DT_CENTER | DT_SINGLELINE)
+        finally:
+            if old_font:
+                gdi32.SelectObject(hdc, old_font)
 
     def _fill_round_rect(self, hdc, left: int, top: int, right: int, bottom: int, color: int) -> None:
         corner = self._sx(_BAR_H)
         brush = gdi32.CreateSolidBrush(color)
         pen = gdi32.CreatePen(PS_SOLID, 1, color)
-        old_brush = gdi32.SelectObject(hdc, brush)
-        old_pen = gdi32.SelectObject(hdc, pen)
-        gdi32.RoundRect(hdc, left, top, right, bottom, corner, corner)
-        gdi32.SelectObject(hdc, old_brush)
-        gdi32.SelectObject(hdc, old_pen)
-        gdi32.DeleteObject(brush)
-        gdi32.DeleteObject(pen)
+        old_brush = None
+        old_pen = None
+        try:
+            if brush:
+                old_brush = gdi32.SelectObject(hdc, brush)
+            if pen:
+                old_pen = gdi32.SelectObject(hdc, pen)
+            gdi32.RoundRect(hdc, left, top, right, bottom, corner, corner)
+        finally:
+            if old_brush:
+                gdi32.SelectObject(hdc, old_brush)
+            if old_pen:
+                gdi32.SelectObject(hdc, old_pen)
+            if brush:
+                gdi32.DeleteObject(brush)
+            if pen:
+                gdi32.DeleteObject(pen)
 
     def _gradient_fill_round(
         self,
@@ -339,29 +448,33 @@ class Win32StartupSplash:
             return
         corner = self._sx(_BAR_H)
         rgn = gdi32.CreateRoundRectRgn(left, top, right, bottom, corner, corner)
-        gdi32.SelectClipRgn(hdc, rgn)
-        verts = (TRIVERTEX * 2)(
-            TRIVERTEX(
-                left,
-                top,
-                _c16((top_color >> 16) & 0xFF),
-                _c16((top_color >> 8) & 0xFF),
-                _c16(top_color & 0xFF),
-                0x0000,
-            ),
-            TRIVERTEX(
-                right,
-                bottom,
-                _c16((bottom_color >> 16) & 0xFF),
-                _c16((bottom_color >> 8) & 0xFF),
-                _c16(bottom_color & 0xFF),
-                0x0000,
-            ),
-        )
-        mesh = GRADIENT_RECT(0, 1)
-        msimg32.GradientFill(hdc, verts, 2, ctypes.byref(mesh), 1, GRADIENT_FILL_RECT_H)
-        gdi32.SelectClipRgn(hdc, None)
-        gdi32.DeleteObject(rgn)
+        try:
+            if rgn:
+                gdi32.SelectClipRgn(hdc, rgn)
+            verts = (TRIVERTEX * 2)(
+                TRIVERTEX(
+                    left,
+                    top,
+                    _c16((top_color >> 16) & 0xFF),
+                    _c16((top_color >> 8) & 0xFF),
+                    _c16(top_color & 0xFF),
+                    0x0000,
+                ),
+                TRIVERTEX(
+                    right,
+                    bottom,
+                    _c16((bottom_color >> 16) & 0xFF),
+                    _c16((bottom_color >> 8) & 0xFF),
+                    _c16(bottom_color & 0xFF),
+                    0x0000,
+                ),
+            )
+            mesh = GRADIENT_RECT(0, 1)
+            msimg32.GradientFill(hdc, verts, 2, ctypes.byref(mesh), 1, GRADIENT_FILL_RECT_H)
+        finally:
+            gdi32.SelectClipRgn(hdc, None)
+            if rgn:
+                gdi32.DeleteObject(rgn)
 
     def _draw_tooltip(self, hdc, anchor_x: int, bar_top: int, text: str, client_w: int) -> None:
         tip_w = self._sx(44)
@@ -371,33 +484,44 @@ class Win32StartupSplash:
         bubble = RECT(tip_x, tip_y, tip_x + tip_w, tip_y + tip_h)
         self._fill_round_rect(hdc, bubble.left, bubble.top, bubble.right, bubble.bottom, _CLR_TOOLTIP_BG)
         frame = gdi32.CreatePen(PS_SOLID, 1, _CLR_TOOLTIP_BORDER)
-        old_pen = gdi32.SelectObject(hdc, frame)
-        null_brush = gdi32.GetStockObject(5)
-        old_brush = gdi32.SelectObject(hdc, null_brush)
-        bubble_r = self._sx(12)
-        gdi32.RoundRect(hdc, bubble.left, bubble.top, bubble.right, bubble.bottom, bubble_r, bubble_r)
-        px = anchor_x
-        py = bubble.bottom
-        pts = (wintypes.POINT * 3)(
-            wintypes.POINT(px - self._sx(5), py - 1),
-            wintypes.POINT(px, py + self._sx(5)),
-            wintypes.POINT(px + self._sx(5), py - 1),
-        )
         tip_brush = gdi32.CreateSolidBrush(_CLR_TOOLTIP_BG)
-        gdi32.SelectObject(hdc, tip_brush)
-        gdi32.Polygon(hdc, pts, 3)
-        gdi32.SelectObject(hdc, old_brush)
-        gdi32.SelectObject(hdc, old_pen)
-        gdi32.DeleteObject(frame)
-        gdi32.DeleteObject(tip_brush)
+        old_pen = None
+        old_brush = None
+        try:
+            if frame:
+                old_pen = gdi32.SelectObject(hdc, frame)
+            null_brush = gdi32.GetStockObject(5)
+            old_brush = gdi32.SelectObject(hdc, null_brush)
+            bubble_r = self._sx(12)
+            gdi32.RoundRect(hdc, bubble.left, bubble.top, bubble.right, bubble.bottom, bubble_r, bubble_r)
+            px = anchor_x
+            py = bubble.bottom
+            pts = (wintypes.POINT * 3)(
+                wintypes.POINT(px - self._sx(5), py - 1),
+                wintypes.POINT(px, py + self._sx(5)),
+                wintypes.POINT(px + self._sx(5), py - 1),
+            )
+            if tip_brush:
+                gdi32.SelectObject(hdc, tip_brush)
+            gdi32.Polygon(hdc, pts, 3)
+        finally:
+            if old_brush:
+                gdi32.SelectObject(hdc, old_brush)
+            if old_pen:
+                gdi32.SelectObject(hdc, old_pen)
+            if frame:
+                gdi32.DeleteObject(frame)
+            if tip_brush:
+                gdi32.DeleteObject(tip_brush)
         gdi32.SetBkMode(hdc, TRANSPARENT)
         gdi32.SetTextColor(hdc, _CLR_TOOLTIP_TEXT)
-        if self._font_tip:
-            old_font = gdi32.SelectObject(hdc, self._font_tip)
-        tip_rc = RECT(tip_x, tip_y, tip_x + tip_w, tip_y + tip_h)
-        user32.DrawTextW(hdc, text, -1, ctypes.byref(tip_rc), DT_CENTER | DT_SINGLELINE)
-        if self._font_tip:
-            gdi32.SelectObject(hdc, old_font)
+        old_font = gdi32.SelectObject(hdc, self._font_tip) if self._font_tip else None
+        try:
+            tip_rc = RECT(tip_x, tip_y, tip_x + tip_w, tip_y + tip_h)
+            user32.DrawTextW(hdc, text, -1, ctypes.byref(tip_rc), DT_CENTER | DT_SINGLELINE)
+        finally:
+            if old_font:
+                gdi32.SelectObject(hdc, old_font)
 
     def _on_paint(self, hwnd: int) -> None:
         ps = PAINTSTRUCT()
@@ -410,8 +534,12 @@ class Win32StartupSplash:
             w = client.right - client.left
 
             bg = gdi32.CreateSolidBrush(_CLR_BG)
-            user32.FillRect(hdc, ctypes.byref(client), bg)
-            gdi32.DeleteObject(bg)
+            try:
+                if bg:
+                    user32.FillRect(hdc, ctypes.byref(client), bg)
+            finally:
+                if bg:
+                    gdi32.DeleteObject(bg)
 
             bar_w = self._sx(_BAR_W)
             bar_top = self._sx(_BAR_TOP)
@@ -464,45 +592,55 @@ class Win32StartupSplash:
     def _thread_main(self) -> None:
         global _active, _class_registered
         _active = self
-        hinst = kernel32.GetModuleHandleW(None)
+        try:
+            with self._state_lock:
+                if self._closed:
+                    self._ready.set()
+                    return
 
-        if not _class_registered:
-            wc = WNDCLASSEXW()
-            wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
-            wc.lpfnWndProc = _window_proc
-            wc.hInstance = hinst
-            wc.hbrBackground = 0x00000005
-            wc.lpszClassName = self._CLASS_NAME
-            atom = user32.RegisterClassExW(ctypes.byref(wc))
-            if atom == 0 and kernel32.GetLastError() != ERROR_CLASS_ALREADY_EXISTS:
+            hinst = kernel32.GetModuleHandleW(None)
+
+            if not _class_registered:
+                wc = WNDCLASSEXW()
+                wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+                wc.lpfnWndProc = _window_proc
+                wc.hInstance = hinst
+                wc.hbrBackground = 0x00000005
+                wc.lpszClassName = self._CLASS_NAME
+                atom = user32.RegisterClassExW(ctypes.byref(wc))
+                if atom == 0 and ctypes.get_last_error() != ERROR_CLASS_ALREADY_EXISTS:
+                    self._ready.set()
+                    return
+                _class_registered = True
+
+            win_w = scale_logical_px(_WIN_W, self._dpi)
+            win_h = scale_logical_px(_WIN_H, self._dpi)
+            hwnd = user32.CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                self._CLASS_NAME,
+                "DirectTrans",
+                WS_POPUP,
+                0,
+                0,
+                win_w,
+                win_h,
+                None,
+                None,
+                hinst,
+                None,
+            )
+            if not hwnd:
                 self._ready.set()
                 return
-            _class_registered = True
 
-        win_w = scale_logical_px(_WIN_W, self._dpi)
-        win_h = scale_logical_px(_WIN_H, self._dpi)
-        hwnd = user32.CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-            self._CLASS_NAME,
-            "DirectTrans",
-            WS_POPUP,
-            0,
-            0,
-            win_w,
-            win_h,
-            None,
-            None,
-            hinst,
-            None,
-        )
-        if not hwnd:
+            msg = wintypes.MSG()
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            self._destroy_fonts()
+            with self._state_lock:
+                self._hwnd = None
+            _active = None
             self._ready.set()
-            return
-
-        msg = wintypes.MSG()
-        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            user32.TranslateMessage(ctypes.byref(msg))
-            user32.DispatchMessageW(ctypes.byref(msg))
-
-        self._hwnd = None
-        _active = None
+            self._closed_event.set()
