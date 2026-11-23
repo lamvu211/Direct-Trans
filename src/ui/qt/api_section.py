@@ -574,7 +574,9 @@ class ApiSection(QWidget):
                 return f"{t_dict['test_fail']} (403)"
             if code == "HTTP_400":
                 return f"{t_dict['test_fail']} (400)"
-            if code in ("TIMEOUT", "NETWORK"):
+            if code == "TIMEOUT":
+                return t_dict.get("test_timeout", "Timeout")
+            if code == "NETWORK":
                 return t_dict.get("net_error", t_dict["test_fail"])
         err_msg = str(exc)
         if "429" in err_msg:

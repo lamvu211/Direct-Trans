@@ -314,8 +314,7 @@ class QtSettingsWindow(QWidget):
 
     def _on_provider_changed(self, name: str):
         key = self._provider_map.get(name, DEFAULT_PROVIDER)
-        self.config.data["translation_provider"] = key
-        self.config.save()
+        self.config.set_provider(key)
         self.api_section.set_provider(key)
         self._sync_open_popups_provider(key)
         if self.on_save_callback:
@@ -357,8 +356,7 @@ class QtSettingsWindow(QWidget):
         code = self._lang_combo.itemData(index)
         if code:
             self.update_ui_language(code)
-            self.config.data["ui_language"] = code
-            self.config.save()
+            self.config.set_ui_language(code)
 
     def _on_theme_combo_changed(self, index: int):
         tid = self._theme_combo.itemData(index)

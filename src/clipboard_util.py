@@ -547,15 +547,10 @@ class ClipboardUtil:
         user32.GetClipboardSequenceNumber.restype = ctypes.c_ulong
         seq_before_paste = user32.GetClipboardSequenceNumber()
         send_ctrl_v_keybd()
-        for _ in range(_CLIPBOARD_SEQUENCE_POLL_ATTEMPTS):
-            time.sleep(_CLIPBOARD_SEQUENCE_POLL_INTERVAL)
-            if user32.GetClipboardSequenceNumber() != seq_before_paste:
-                break
-        else:
-            time.sleep(CLIPBOARD_PASTE_SETTLE_DELAY)
+        time.sleep(CLIPBOARD_PASTE_SETTLE_DELAY)
 
-        # Restore clipboard after paste (skip wipe if backup never read)
-        if backup_dict is not None:
+        # Restore clipboard only if the user did not copy new data during paste
+        if backup_dict is not None and user32.GetClipboardSequenceNumber() == seq_before_paste:
             ClipboardUtil._write_clipboard(backup_dict)
         logging.info(f"Clipboard replaced and restored (target lang: {target_lang}).")
 
@@ -842,8 +837,9 @@ class RTFManipulator:
         body = rtf_str[body_start:]
         prefix = rtf_str[:fonttbl_start] + new_fonttbl
 
-        # Tokenize the body
-        tokens = RTFManipulator._tokenize_rtf(body)
+        # Tokenize the body (codepage from full header before fonttbl slice)
+        rtf_encoding = RTFManipulator._ansicpg_encoding(rtf_str)
+        tokens = RTFManipulator._tokenize_rtf(body, hex_encoding=rtf_encoding)
 
         # 1. Group tokens into paragraphs by control words containing 'par' or 'line'
         paragraphs = []
@@ -953,6 +949,12 @@ class RTFManipulator:
                     elif t_type == 'text':
                         # Whitespace-only token, preserve as is
                         new_p_tokens.append((t_type, t_val))
+                    elif t_type == 'control':
+                        stripped = t_val.strip()
+                        if re.match(r'\\f\d+', stripped):
+                            new_p_tokens.append(('control', f'\\f{new_font_idx} '))
+                        else:
+                            new_p_tokens.append((t_type, t_val))
                     else:
                         new_p_tokens.append((t_type, t_val))
                 
@@ -975,9 +977,7 @@ class RTFManipulator:
     def _is_rtf_paragraph_break(control: str) -> bool:
         """True for \\par / \\line but not \\pard, \\pararsidN, etc."""
         val = control.strip().lower()
-        if val.startswith('\\line'):
-            return True
-        return re.match(r'\\par(?![a-z])', val) is not None
+        return re.match(r'\\(?:par|line)(?![a-z])', val) is not None
 
     @staticmethod
     def _ansicpg_encoding(rtf_body: str) -> str:
@@ -1021,7 +1021,7 @@ class RTFManipulator:
         return i
 
     @staticmethod
-    def _tokenize_rtf(rtf_body: str) -> list:
+    def _tokenize_rtf(rtf_body: str, hex_encoding: str | None = None) -> list:
         """
         Tokenize RTF body into (type, value) tuples.
         Types: 'control' (control words/symbols), 'group_open', 'group_close', 'text'
@@ -1031,7 +1031,8 @@ class RTFManipulator:
         i = 0
         length = len(rtf_body)
         uc_stack = [1]
-        hex_encoding = RTFManipulator._ansicpg_encoding(rtf_body)
+        if hex_encoding is None:
+            hex_encoding = RTFManipulator._ansicpg_encoding(rtf_body)
 
         while i < length:
             ch = rtf_body[i]
@@ -1076,13 +1077,27 @@ class RTFManipulator:
                         tokens.append(('text', next_ch))
                         i += 2
                     elif next_ch == "'":
-                        hex_val = rtf_body[i+2:i+4]
-                        try:
-                            char = bytes.fromhex(hex_val).decode(hex_encoding, errors='replace')
-                        except Exception:
-                            char = '?'
-                        tokens.append(('text', char))
-                        i += 4
+                        hex_buf = bytearray()
+                        j = i
+                        while j + 3 < length and rtf_body[j] == "\\" and rtf_body[j + 1] == "'":
+                            pair = rtf_body[j + 2 : j + 4]
+                            if len(pair) != 2 or not all(c in "0123456789abcdefABCDEF" for c in pair):
+                                break
+                            try:
+                                hex_buf.append(int(pair, 16))
+                            except ValueError:
+                                break
+                            j += 4
+                        if hex_buf:
+                            try:
+                                char = hex_buf.decode(hex_encoding, errors="replace")
+                            except Exception:
+                                char = "?"
+                            tokens.append(("text", char))
+                            i = j
+                        else:
+                            tokens.append(("text", "?"))
+                            i += 4
                     elif next_ch == '\n' or next_ch == '\r':
                         tokens.append(('control', rtf_body[i:i+2]))
                         i += 2

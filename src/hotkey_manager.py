@@ -173,10 +173,15 @@ class HotkeyManager:
 
                 elif msg.message == UPDATE_HOTKEYS_MSG:
                     # wparam 1 means register_all, wparam 0 means unregister_all
-                    if msg.wParam == 1:
-                        self._do_register_all(registered_hotkeys)
-                    else:
-                        self._do_unregister_all(registered_hotkeys)
+                    try:
+                        if msg.wParam == 1:
+                            self._do_register_all(registered_hotkeys)
+                        else:
+                            self._do_unregister_all(registered_hotkeys)
+                    except Exception:
+                        logging.exception(
+                            "Hotkey register/unregister failed; message loop continues"
+                        )
 
                 user32.TranslateMessage(ctypes.byref(msg))
                 user32.DispatchMessageW(ctypes.byref(msg))
@@ -187,18 +192,31 @@ class HotkeyManager:
         self._do_unregister_all(registered_hotkeys)
         hotkeys = self.config.get_hotkeys()
         for idx, hk in enumerate(hotkeys, start=1):
-            modifiers, vk = parse_hotkey(hk['key_combo'])
-            if vk == 0:
-                logging.error(f"Could not parse hotkey {hk['key_combo']}")
+            key_combo = (hk or {}).get("key_combo") if isinstance(hk, dict) else None
+            if not key_combo:
+                logging.warning("Skipping hotkey entry %r: missing key_combo", hk)
                 continue
-            
-            # RegisterHotKey(hWnd, id, fsModifiers, vk)
-            # MOD_NOREPEAT (0x4000) is useful to prevent spam holding
-            if user32.RegisterHotKey(None, idx, modifiers | 0x4000, vk):
-                registered_hotkeys[idx] = hk
-                logging.info(f"Registered hotkey via ctypes: {hk['key_combo']} -> {hk['target_language_code']} ({hk['mode']})")
-            else:
-                logging.error(f"Failed to register hotkey {hk['key_combo']} via ctypes. Code: {ctypes.GetLastError()}")
+            try:
+                modifiers, vk = parse_hotkey(key_combo)
+                if vk == 0:
+                    logging.error("Could not parse hotkey %s", key_combo)
+                    continue
+                if user32.RegisterHotKey(None, idx, modifiers | 0x4000, vk):
+                    registered_hotkeys[idx] = hk
+                    logging.info(
+                        "Registered hotkey via ctypes: %s -> %s (%s)",
+                        key_combo,
+                        hk.get("target_language_code", "?"),
+                        hk.get("mode", "?"),
+                    )
+                else:
+                    logging.error(
+                        "Failed to register hotkey %s via ctypes. Code: %s",
+                        key_combo,
+                        ctypes.GetLastError(),
+                    )
+            except Exception:
+                logging.exception("Failed to register hotkey entry %r", hk)
 
     def _do_unregister_all(self, registered_hotkeys):
         for hk_id in list(registered_hotkeys.keys()):

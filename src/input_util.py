@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import logging
 import time
 from ctypes import wintypes
 
@@ -62,6 +63,10 @@ class INPUT(ctypes.Structure):
     ]
 
 
+user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
+user32.SendInput.restype = wintypes.UINT
+
+
 _MODIFIER_VKS = (
     (0xA0, 0),
     (0xA1, 0),
@@ -84,7 +89,9 @@ def _send_input_vk(vk: int, flags: int = 0) -> None:
         type=INPUT_KEYBOARD,
         ki=KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=extra),
     )
-    user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+    sent = user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+    if sent != 1:
+        logging.warning("SendInput returned %s for vk=%s", sent, vk)
 
 
 def _vk_physically_down(vk: int) -> bool:
@@ -135,7 +142,9 @@ def send_ctrl_chord_sendinput(letter_vk: int) -> None:
         key(vk_control, sc_control, KEYEVENTF_KEYUP),
     )
     arr = (INPUT * len(sequence))(*sequence)
-    user32.SendInput(len(sequence), arr, ctypes.sizeof(INPUT))
+    sent = user32.SendInput(len(sequence), arr, ctypes.sizeof(INPUT))
+    if sent != len(sequence):
+        logging.warning("SendInput returned %s (expected %s)", sent, len(sequence))
     time.sleep(0.02)
 
 

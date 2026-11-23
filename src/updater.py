@@ -55,6 +55,9 @@ def _fetch_latest_version() -> dict | None:
         })
         if resp.status_code == 200:
             data = resp.json()
+            if not isinstance(data, dict):
+                logging.warning("GitHub API returned non-object JSON")
+                return None
             return {
                 'tag': data.get('tag_name', ''),
                 'name': data.get('name', ''),

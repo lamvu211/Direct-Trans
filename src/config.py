@@ -190,7 +190,51 @@ class Config:
             self._deep_merge(merged, data)
             if not isinstance(merged.get("version_skip_until"), dict):
                 merged["version_skip_until"] = {}
+            merged["hotkeys"] = self._sanitize_hotkeys_list(merged.get("hotkeys"))
             return merged
+
+    @staticmethod
+    def _sanitize_hotkeys_list(raw_hotkeys) -> list:
+        """Drop malformed hotkey dicts; restore defaults if nothing valid remains."""
+        if not isinstance(raw_hotkeys, list):
+            logging.warning("Invalid hotkeys field (expected list); resetting to defaults")
+            return copy.deepcopy(Config.DEFAULT_CONFIG["hotkeys"])
+
+        valid = []
+        for idx, hk in enumerate(raw_hotkeys):
+            if not isinstance(hk, dict):
+                logging.warning("Skipping hotkey[%s]: not an object", idx)
+                continue
+            key_combo = hk.get("key_combo") or hk.get("key")
+            lang = hk.get("target_language_code") or hk.get("target_lang")
+            mode = hk.get("mode")
+            if not isinstance(key_combo, str) or not key_combo.strip():
+                logging.warning("Skipping hotkey[%s]: invalid key_combo", hk.get("id", idx))
+                continue
+            if not isinstance(lang, str) or not lang.strip():
+                logging.warning(
+                    "Skipping hotkey[%s]: invalid target_language_code", hk.get("id", idx)
+                )
+                continue
+            if mode not in (MODE_POPUP, "replace"):
+                logging.warning("Skipping hotkey[%s]: invalid mode %r", hk.get("id", idx), mode)
+                continue
+            valid.append(
+                {
+                    "id": hk.get("id") or str(uuid.uuid4()),
+                    "key_combo": key_combo.strip(),
+                    "target_language_code": lang.strip(),
+                    "target_language_name": hk.get("target_language_name")
+                    or hk.get("target_lang")
+                    or lang.strip(),
+                    "mode": mode,
+                }
+            )
+
+        if not valid:
+            logging.warning("No valid hotkeys in config; restoring defaults")
+            return copy.deepcopy(Config.DEFAULT_CONFIG["hotkeys"])
+        return valid
 
     def _deep_merge(self, base: dict, override: dict):
         """Recursively merge override into base, keeping base defaults for missing keys."""
@@ -281,6 +325,13 @@ class Config:
             return ""
 
     # --- UI ---
+    def set_ui_language(self, code: str) -> None:
+        if not isinstance(code, str) or not code.strip():
+            return
+        with self._lock:
+            self.data["ui_language"] = code.strip()
+            self.save()
+
     def get_ui_theme(self) -> str:
         from ui.qt.theme import DEFAULT_THEME_ID, THEME_IDS
 
@@ -294,8 +345,9 @@ class Config:
             return
         if self.data.get("ui_theme") == theme_id:
             return
-        self.data["ui_theme"] = theme_id
-        self.save()
+        with self._lock:
+            self.data["ui_theme"] = theme_id
+            self.save()
         listener = getattr(self, "_theme_listener", None)
         if listener:
             try:
@@ -330,8 +382,9 @@ class Config:
             cur["color"] = color.upper()
         if size is not None:
             cur["size"] = max(8, min(48, int(size)))
-        self.data["popup_styles"][theme_id] = cur
-        self.save()
+        with self._lock:
+            self.data["popup_styles"][theme_id] = cur
+            self.save()
 
     def get_popup_window_size(self) -> dict | None:
         raw = self.data.get("popup_window_size")
@@ -349,16 +402,18 @@ class Config:
     def set_popup_window_size(self, width: int, height: int) -> None:
         w = max(POPUP_WINDOW_MIN_WIDTH, int(width))
         h = max(POPUP_WINDOW_MIN_HEIGHT, int(height))
-        self.data["popup_window_size"] = {"width": w, "height": h}
-        self.save()
+        with self._lock:
+            self.data["popup_window_size"] = {"width": w, "height": h}
+            self.save()
 
     # --- Provider ---
     def get_provider(self) -> str:
         return self.data.get('translation_provider', DEFAULT_PROVIDER)
 
     def set_provider(self, provider: str):
-        self.data['translation_provider'] = provider
-        self.save()
+        with self._lock:
+            self.data['translation_provider'] = provider
+            self.save()
 
     # --- API Keys ---
     def get_api_key(self, provider: str) -> str:
@@ -366,31 +421,35 @@ class Config:
         return self._decrypt_key(val)
 
     def set_api_key(self, provider: str, key: str):
-        if 'api_keys' not in self.data:
-            self.data['api_keys'] = {}
-        self.data['api_keys'][provider] = self._encrypt_key(key)
-        self.save()
+        with self._lock:
+            if 'api_keys' not in self.data:
+                self.data['api_keys'] = {}
+            self.data['api_keys'][provider] = self._encrypt_key(key)
+            self.save()
 
     def get_gemini_model(self) -> str:
         return self.data.get("gemini_model", DEFAULT_GEMINI_MODEL)
 
     def set_gemini_model(self, model: str):
-        self.data['gemini_model'] = model
-        self.save()
+        with self._lock:
+            self.data['gemini_model'] = model
+            self.save()
 
     def get_groq_model(self) -> str:
         return self.data.get('groq_model', 'openai/gpt-oss-120b')
 
     def set_groq_model(self, model: str):
-        self.data['groq_model'] = model
-        self.save()
+        with self._lock:
+            self.data['groq_model'] = model
+            self.save()
 
     def get_nvidia_model(self) -> str:
         return self.data.get("nvidia_model", NVIDIA_DEFAULT_MODEL)
 
     def set_nvidia_model(self, model: str):
-        self.data["nvidia_model"] = model
-        self.save()
+        with self._lock:
+            self.data["nvidia_model"] = model
+            self.save()
 
     def is_first_run(self) -> bool:
         """True when config.json was created on this launch."""
@@ -420,22 +479,25 @@ class Config:
             "target_language_name": lang_name,
             "mode": mode
         }
-        self.data.setdefault('hotkeys', []).append(entry)
-        self.save()
+        with self._lock:
+            self.data.setdefault('hotkeys', []).append(entry)
+            self.save()
         return hotkey_id
 
     def remove_hotkey(self, hotkey_id: str):
-        self.data['hotkeys'] = [
-            hk for hk in self.data.get('hotkeys', []) if hk.get('id') != hotkey_id
-        ]
-        self.save()
+        with self._lock:
+            self.data['hotkeys'] = [
+                hk for hk in self.data.get('hotkeys', []) if hk.get('id') != hotkey_id
+            ]
+            self.save()
 
     def update_hotkey(self, hotkey_id: str, **kwargs):
         for hk in self.data.get('hotkeys', []):
             if hk.get('id') == hotkey_id:
                 hk.update(kwargs)
                 break
-        self.save()
+        with self._lock:
+            self.save()
 
     # --- Auto-start ---
     def is_auto_start(self) -> bool:

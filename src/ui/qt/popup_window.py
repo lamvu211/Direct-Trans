@@ -459,9 +459,17 @@ def _stop_foreground_watch() -> None:
     global _foreground_watch_timer, _win_event_hook_handle, _mouse_hook_handle, _click_poll_timer
     if _foreground_watch_timer is not None:
         _foreground_watch_timer.stop()
+        try:
+            _foreground_watch_timer.deleteLater()
+        except Exception:
+            pass
         _foreground_watch_timer = None
     if _click_poll_timer is not None:
         _click_poll_timer.stop()
+        try:
+            _click_poll_timer.deleteLater()
+        except Exception:
+            pass
         _click_poll_timer = None
     if _win_event_hook_handle:
         try:
@@ -1267,11 +1275,11 @@ class QtPopupWindow:
     def _sync_action_buttons(self) -> None:
         can_copy = self._state == STATE_READY and bool(self.translated_text)
         can_replace = can_copy and bool(self.target_lang_code)
-        if self.copy_btn:
+        if _is_qt_valid(self.copy_btn):
             self.copy_btn.setEnabled(can_copy)
-        if self.replace_btn:
+        if _is_qt_valid(self.replace_btn):
             self.replace_btn.setEnabled(can_replace)
-        if self.provider_combo:
+        if _is_qt_valid(self.provider_combo):
             can_change_provider = self._state in (STATE_READY, STATE_ERROR)
             self.provider_combo.setEnabled(can_change_provider)
 
@@ -1291,9 +1299,9 @@ class QtPopupWindow:
         self.translated_text = None
         self._error_message = error_msg
         self._state = STATE_ERROR
-        self._sync_action_buttons()
-        if not self.text_widget or not self.window:
+        if not self.text_widget or not self.window or not _is_qt_valid(self.window):
             return
+        self._sync_action_buttons()
         self.text_widget.setPlainText(f"❌ {error_msg}")
         self._sync_provider_notice()
         self._sync_action_buttons()
@@ -1409,6 +1417,9 @@ class QtPopupWindow:
                         picker.deleteLater()
                 except Exception:
                     pass
+            self.copy_btn = None
+            self.replace_btn = None
+            self.provider_combo = None
             win = self.window
             self.window = None
             if _is_qt_valid(win):

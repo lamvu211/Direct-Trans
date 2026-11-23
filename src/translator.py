@@ -4,6 +4,7 @@ translator.py - Translation backends (Gemini, Groq, NVIDIA NIM, Google Free).
 
 import re
 import threading
+import weakref
 import urllib.parse
 import requests
 import logging
@@ -204,7 +205,19 @@ class BaseHTTPTranslator(TranslationBackend):
     def __init__(self):
         self._local = threading.local()
         self._sessions_lock = threading.Lock()
-        self._sessions: dict[int, requests.Session] = {}
+        self._sessions: set[requests.Session] = set()
+
+    @staticmethod
+    def _close_session(session: requests.Session) -> None:
+        try:
+            session.close()
+        except Exception:
+            pass
+
+    def _track_session(self, session: requests.Session) -> None:
+        with self._sessions_lock:
+            self._sessions.add(session)
+        weakref.finalize(threading.current_thread(), self._close_session, session)
 
     def _get_session(self) -> requests.Session:
         session = getattr(self._local, "session", None)
@@ -218,32 +231,24 @@ class BaseHTTPTranslator(TranslationBackend):
             session.mount("https://", adapter)
             session.mount("http://", adapter)
             self._local.session = session
-            with self._sessions_lock:
-                self._sessions[threading.get_ident()] = session
+            self._track_session(session)
         return session
 
     def close(self) -> None:
         self._local.session = None
         with self._sessions_lock:
-            sessions = list(self._sessions.values())
+            sessions = list(self._sessions)
             self._sessions.clear()
         for session in sessions:
-            try:
-                session.close()
-            except Exception:
-                pass
+            self._close_session(session)
 
     def _reset_session(self) -> None:
         session = getattr(self._local, "session", None)
         self._local.session = None
-        with self._sessions_lock:
-            tracked = self._sessions.pop(threading.get_ident(), None)
-        target = session if session is not None else tracked
-        if target is not None:
-            try:
-                target.close()
-            except Exception:
-                pass
+        if session is not None:
+            with self._sessions_lock:
+                self._sessions.discard(session)
+            self._close_session(session)
 
     @staticmethod
     def _http_timeout(kwargs: dict) -> float:

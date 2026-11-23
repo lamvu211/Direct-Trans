@@ -107,6 +107,19 @@ def _foreground_focus_hwnd() -> int | None:
     return int(focus) if focus else None
 
 
+user32 = ctypes.windll.user32
+user32.SendMessageTimeoutW.argtypes = [
+    wintypes.HWND,
+    wintypes.UINT,
+    wintypes.WPARAM,
+    wintypes.LPARAM,
+    wintypes.UINT,
+    wintypes.UINT,
+    ctypes.POINTER(ctypes.c_ulonglong),
+]
+user32.SendMessageTimeoutW.restype = ctypes.c_longlong
+
+
 def _send_message_timeout(hwnd: int, msg: int, wparam=0, lparam=0) -> int | None:
     """SendMessage with timeout so hung targets do not block the caller indefinitely."""
     result = ctypes.c_ulonglong(0)
