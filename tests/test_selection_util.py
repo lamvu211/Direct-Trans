@@ -37,7 +37,7 @@ class TestSelectionUtil(unittest.TestCase):
         self.assertFalse(restore_selection(state))
         state["em_selection"] = True
         with patch("selection_util.is_em_edit_hwnd", return_value=True):
-            with patch("selection_util.win32api.SendMessage", return_value=0) as send:
+            with patch("selection_util._send_message_timeout", return_value=1) as send:
                 self.assertTrue(restore_selection(state))
                 send.assert_called_once()
 

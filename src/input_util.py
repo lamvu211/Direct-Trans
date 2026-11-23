@@ -87,9 +87,15 @@ def _send_input_vk(vk: int, flags: int = 0) -> None:
     user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
 
 
+def _vk_physically_down(vk: int) -> bool:
+    return bool(win32api.GetAsyncKeyState(vk) & 0x8000)
+
+
 def release_modifier_keys() -> None:
-    """Release common modifier keys (after global hotkeys)."""
+    """Release modifier keys that are actually held down (after global hotkeys)."""
     for vk, flags in _MODIFIER_VKS:
+        if not _vk_physically_down(vk):
+            continue
         try:
             sc = win32api.MapVirtualKey(vk, 0)
             win32api.keybd_event(vk, sc, win32con.KEYEVENTF_KEYUP | flags, 0)
@@ -103,9 +109,11 @@ def send_ctrl_chord_keybd(letter_vk: int) -> None:
     sc_letter = win32api.MapVirtualKey(letter_vk, 0)
     sc_control = win32api.MapVirtualKey(vk_control, 0)
     win32api.keybd_event(vk_control, sc_control, 0, 0)
-    win32api.keybd_event(letter_vk, sc_letter, 0, 0)
-    win32api.keybd_event(letter_vk, sc_letter, win32con.KEYEVENTF_KEYUP, 0)
-    win32api.keybd_event(vk_control, sc_control, win32con.KEYEVENTF_KEYUP, 0)
+    try:
+        win32api.keybd_event(letter_vk, sc_letter, 0, 0)
+        win32api.keybd_event(letter_vk, sc_letter, win32con.KEYEVENTF_KEYUP, 0)
+    finally:
+        win32api.keybd_event(vk_control, sc_control, win32con.KEYEVENTF_KEYUP, 0)
 
 
 def send_ctrl_chord_sendinput(letter_vk: int) -> None:
@@ -156,11 +164,12 @@ def select_backward_characters(count: int, *, max_count: int = 5000) -> None:
     vk_left = 0x25
     sc_shift = win32api.MapVirtualKey(vk_shift, 0)
     sc_left = win32api.MapVirtualKey(vk_left, 0)
+    ext = win32con.KEYEVENTF_EXTENDEDKEY
     win32api.keybd_event(vk_shift, sc_shift, 0, 0)
     try:
         for _ in range(n):
-            win32api.keybd_event(vk_left, sc_left, 0, 0)
-            win32api.keybd_event(vk_left, sc_left, win32con.KEYEVENTF_KEYUP, 0)
+            win32api.keybd_event(vk_left, sc_left, ext, 0)
+            win32api.keybd_event(vk_left, sc_left, ext | win32con.KEYEVENTF_KEYUP, 0)
     finally:
         win32api.keybd_event(vk_shift, sc_shift, win32con.KEYEVENTF_KEYUP, 0)
     time.sleep(0.04)
@@ -175,11 +184,12 @@ def select_forward_characters(count: int, *, max_count: int = 5000) -> None:
     vk_right = 0x27
     sc_shift = win32api.MapVirtualKey(vk_shift, 0)
     sc_right = win32api.MapVirtualKey(vk_right, 0)
+    ext = win32con.KEYEVENTF_EXTENDEDKEY
     win32api.keybd_event(vk_shift, sc_shift, 0, 0)
     try:
         for _ in range(n):
-            win32api.keybd_event(vk_right, sc_right, 0, 0)
-            win32api.keybd_event(vk_right, sc_right, win32con.KEYEVENTF_KEYUP, 0)
+            win32api.keybd_event(vk_right, sc_right, ext, 0)
+            win32api.keybd_event(vk_right, sc_right, ext | win32con.KEYEVENTF_KEYUP, 0)
     finally:
         win32api.keybd_event(vk_shift, sc_shift, win32con.KEYEVENTF_KEYUP, 0)
     time.sleep(0.04)

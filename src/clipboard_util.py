@@ -49,11 +49,13 @@ class ClipboardUtil:
         import win32gui
         focus_hwnd = _foreground_focus_hwnd()
         if focus_hwnd and win32gui.IsWindow(focus_hwnd):
+            from selection_util import _send_message_timeout
+
             user32 = ctypes.windll.user32
             user32.GetClipboardSequenceNumber.restype = ctypes.c_ulong
             seq_before = user32.GetClipboardSequenceNumber()
             try:
-                win32api.SendMessage(focus_hwnd, win32con.WM_COPY, 0, 0)
+                _send_message_timeout(focus_hwnd, win32con.WM_COPY, 0, 0)
                 time.sleep(0.04)
                 if user32.GetClipboardSequenceNumber() != seq_before:
                     # WM_COPY succeeded! Zero keystrokes sent, selection perfectly preserved!
@@ -96,6 +98,8 @@ class ClipboardUtil:
         for _ in range(_CLIPBOARD_SEQUENCE_POLL_ATTEMPTS):
             time.sleep(_CLIPBOARD_SEQUENCE_POLL_INTERVAL)
             current_dict, clipboard_hints = ClipboardUtil._read_clipboard()
+            if current_dict is None:
+                continue
             txt = current_dict.get(win32con.CF_UNICODETEXT, "")
             if isinstance(txt, str) and txt != sentinel:
                 selected_text = ClipboardUtil._normalize_selected_plain_text(
@@ -406,12 +410,15 @@ class ClipboardUtil:
 
         if changed:
             current_dict, clipboard_hints = ClipboardUtil._read_clipboard()
-            txt = current_dict.get(win32con.CF_UNICODETEXT, "")
+            txt = ""
+            if current_dict is not None:
+                txt = current_dict.get(win32con.CF_UNICODETEXT, "")
             if isinstance(txt, str):
                 selected_text = ClipboardUtil._normalize_selected_plain_text(
                     txt, excel=clipboard_hints.get("excel", False)
                 )
-                selected_rtf = current_dict.get(CF_RTF)
+                if current_dict is not None:
+                    selected_rtf = current_dict.get(CF_RTF)
 
             if ClipboardUtil._is_suspect_stray_c_copy(selected_text):
                 logging.warning(
@@ -426,18 +433,24 @@ class ClipboardUtil:
                     if user32.GetClipboardSequenceNumber() != seq_retry:
                         break
                 retry_dict, clipboard_hints = ClipboardUtil._read_clipboard()
-                retry_txt = retry_dict.get(win32con.CF_UNICODETEXT, "")
+                retry_txt = (
+                    retry_dict.get(win32con.CF_UNICODETEXT, "")
+                    if retry_dict is not None
+                    else ""
+                )
                 if isinstance(retry_txt, str) and not ClipboardUtil._is_suspect_stray_c_copy(retry_txt):
                     selected_text = ClipboardUtil._normalize_selected_plain_text(
                         retry_txt, excel=clipboard_hints.get("excel", False)
                     )
-                    selected_rtf = retry_dict.get(CF_RTF)
+                    if retry_dict is not None:
+                        selected_rtf = retry_dict.get(CF_RTF)
                 else:
                     selected_text = ""
                     selected_rtf = None
 
-            # Restore original clipboard only if a new copy occurred
-            ClipboardUtil._write_clipboard(backup_dict)
+            # Restore original clipboard only if a new copy occurred and read succeeded
+            if backup_dict is not None:
+                ClipboardUtil._write_clipboard(backup_dict)
 
         if selection_state is not None:
             selection_state = dict(selection_state)
@@ -530,11 +543,20 @@ class ClipboardUtil:
         )
         time.sleep(0.08)
 
+        user32 = ctypes.windll.user32
+        user32.GetClipboardSequenceNumber.restype = ctypes.c_ulong
+        seq_before_paste = user32.GetClipboardSequenceNumber()
         send_ctrl_v_keybd()
-        time.sleep(CLIPBOARD_PASTE_SETTLE_DELAY)
+        for _ in range(_CLIPBOARD_SEQUENCE_POLL_ATTEMPTS):
+            time.sleep(_CLIPBOARD_SEQUENCE_POLL_INTERVAL)
+            if user32.GetClipboardSequenceNumber() != seq_before_paste:
+                break
+        else:
+            time.sleep(CLIPBOARD_PASTE_SETTLE_DELAY)
 
-        # Restore clipboard after paste
-        ClipboardUtil._write_clipboard(backup_dict)
+        # Restore clipboard after paste (skip wipe if backup never read)
+        if backup_dict is not None:
+            ClipboardUtil._write_clipboard(backup_dict)
         logging.info(f"Clipboard replaced and restored (target lang: {target_lang}).")
 
     _SAFE_FORMATS = (win32con.CF_UNICODETEXT, win32con.CF_TEXT, win32con.CF_OEMTEXT)
@@ -549,8 +571,11 @@ class ClipboardUtil:
         return False
 
     @staticmethod
-    def _read_clipboard() -> tuple[dict, dict]:
-        """Read safe clipboard payloads and detect Excel-like copies from format names."""
+    def _read_clipboard() -> tuple[dict | None, dict]:
+        """Read safe clipboard payloads and detect Excel-like copies from format names.
+
+        Returns ``(None, hints)`` when the clipboard could not be opened (distinct from empty).
+        """
         data_dict = {}
         excel = False
         opened = False
@@ -563,7 +588,7 @@ class ClipboardUtil:
             except Exception as e:
                 if i == 4:
                     logging.warning(f"Clipboard read failed (may be locked by another app): {e}")
-                    return {}, {"excel": False}
+                    return None, {"excel": False, "read_failed": True}
                 time.sleep(0.01)
         
         try:
@@ -589,7 +614,12 @@ class ClipboardUtil:
                 except Exception:
                     pass
             
-        return data_dict, {"excel": excel}
+        return data_dict, {"excel": excel, "read_failed": False}
+
+    @staticmethod
+    def _ensure_cf_rtf_nul(data: bytes) -> bytes:
+        """CF_RTF on Windows expects a null-terminated byte sequence."""
+        return data if data.endswith(b"\x00") else data + b"\x00"
 
     @staticmethod
     def _write_clipboard(data_dict: dict):
@@ -612,6 +642,8 @@ class ClipboardUtil:
             for fmt, data in data_dict.items():
                 if not isinstance(data, (str, bytes)):
                     continue
+                if fmt == CF_RTF and isinstance(data, bytes):
+                    data = ClipboardUtil._ensure_cf_rtf_nul(data)
                 try:
                     win32clipboard.SetClipboardData(fmt, data)
                 except Exception:
@@ -841,7 +873,7 @@ class RTFManipulator:
             is_break = False
             if token_type == 'control':
                 val = token_value.strip().lower()
-                if val.startswith('\\par') or val.startswith('\\line'):
+                if RTFManipulator._is_rtf_paragraph_break(val):
                     is_break = True
             
             if is_break:
@@ -874,7 +906,6 @@ class RTFManipulator:
 
         # 4. Map translated lines to original text-containing paragraphs
         new_paragraphs = []
-        applied_font = False
 
         for idx, (p_tokens, p_break) in enumerate(paragraphs):
             # Check if this paragraph contains text in original
@@ -910,12 +941,13 @@ class RTFManipulator:
                         trans_chunks.append(trans_line[consumed:consumed + take])
                         consumed += take
                 span_to_chunk = {idx: chunk for (idx, _), chunk in zip(text_spans, trans_chunks)}
+                font_applied_in_para = False
 
                 for t_idx, (t_type, t_val) in enumerate(p_tokens):
                     if t_type == 'text' and t_val.strip():
-                        if not applied_font:
+                        if not font_applied_in_para:
                             new_p_tokens.append(('control', f'\\f{new_font_idx} '))
-                            applied_font = True
+                            font_applied_in_para = True
                         chunk = span_to_chunk.get(t_idx, '')
                         new_p_tokens.append(('text', RTFManipulator._escape_rtf_text(chunk)))
                     elif t_type == 'text':
@@ -940,6 +972,55 @@ class RTFManipulator:
         return prefix + ''.join(reconstructed)
 
     @staticmethod
+    def _is_rtf_paragraph_break(control: str) -> bool:
+        """True for \\par / \\line but not \\pard, \\pararsidN, etc."""
+        val = control.strip().lower()
+        if val.startswith('\\line'):
+            return True
+        return re.match(r'\\par(?![a-z])', val) is not None
+
+    @staticmethod
+    def _ansicpg_encoding(rtf_body: str) -> str:
+        match = re.search(r'\\ansicpg(\d+)', rtf_body[:2048])
+        cp = int(match.group(1)) if match else 1252
+        mapping = {
+            1252: "cp1252",
+            1258: "cp1258",
+            936: "gbk",
+            932: "cp932",
+            949: "cp949",
+        }
+        return mapping.get(cp, "cp1252")
+
+    @staticmethod
+    def _skip_uc_fallback_chars(rtf_body: str, i: int, count: int) -> int:
+        """Skip ``count`` ANSI fallback symbols after \\uN without consuming group ``}``."""
+        skipped = 0
+        length = len(rtf_body)
+        while skipped < count and i < length:
+            ch = rtf_body[i]
+            if ch == '}':
+                break
+            if ch == '\\':
+                if i + 1 < length and rtf_body[i + 1] == "'":
+                    i += 4
+                    skipped += 1
+                    continue
+                word_match = re.match(r'\\[a-zA-Z]+-?\d*\s?', rtf_body[i:])
+                if word_match:
+                    i += len(word_match.group(0))
+                    skipped += 1
+                    continue
+                if i + 1 < length:
+                    i += 2
+                    skipped += 1
+                    continue
+                break
+            i += 1
+            skipped += 1
+        return i
+
+    @staticmethod
     def _tokenize_rtf(rtf_body: str) -> list:
         """
         Tokenize RTF body into (type, value) tuples.
@@ -949,38 +1030,40 @@ class RTFManipulator:
         tokens = []
         i = 0
         length = len(rtf_body)
-        uc_value = 1  # Default number of fallback chars for \uN
+        uc_stack = [1]
+        hex_encoding = RTFManipulator._ansicpg_encoding(rtf_body)
 
         while i < length:
             ch = rtf_body[i]
 
             if ch == '{':
                 tokens.append(('control', '{'))
+                uc_stack.append(uc_stack[-1])
                 i += 1
             elif ch == '}':
                 tokens.append(('control', '}'))
+                if len(uc_stack) > 1:
+                    uc_stack.pop()
                 i += 1
             elif ch == '\\':
                 if i + 1 < length:
                     next_ch = rtf_body[i + 1]
                     if next_ch.isalpha():
-                        # Control word: \word[optional_number][optional_space]
                         match = re.match(r'\\([a-zA-Z]+)(-?\d+)?\s?', rtf_body[i:])
                         if match:
                             word = match.group(1).lower()
                             full_match = match.group(0)
-                            
-                            # Handle Unicode escapes
+
                             if word == 'u' and match.group(2):
                                 val = int(match.group(2))
-                                # Decode code point
                                 char = chr(val) if val >= 0 else chr(val + 65536)
                                 i += len(full_match)
-                                # Skip the fallback characters (defined by uc_value)
-                                i += uc_value
+                                i = RTFManipulator._skip_uc_fallback_chars(
+                                    rtf_body, i, uc_stack[-1]
+                                )
                                 tokens.append(('text', char))
                             elif word == 'uc' and match.group(2):
-                                uc_value = int(match.group(2))
+                                uc_stack[-1] = int(match.group(2))
                                 tokens.append(('control', full_match))
                                 i += len(full_match)
                             else:
@@ -990,20 +1073,17 @@ class RTFManipulator:
                             tokens.append(('control', rtf_body[i:i+2]))
                             i += 2
                     elif next_ch in '\\{}':
-                        # Escaped special char
                         tokens.append(('text', next_ch))
                         i += 2
                     elif next_ch == "'":
-                        # Hex-encoded character \'XX. Treat as text!
                         hex_val = rtf_body[i+2:i+4]
                         try:
-                            char = bytes.fromhex(hex_val).decode('cp1252', errors='replace')
+                            char = bytes.fromhex(hex_val).decode(hex_encoding, errors='replace')
                         except Exception:
                             char = '?'
                         tokens.append(('text', char))
                         i += 4
                     elif next_ch == '\n' or next_ch == '\r':
-                        # \<newline> is a paragraph break alias
                         tokens.append(('control', rtf_body[i:i+2]))
                         i += 2
                     else:
@@ -1013,9 +1093,8 @@ class RTFManipulator:
                     tokens.append(('control', '\\'))
                     i += 1
             elif ch in '\r\n':
-                i += 1  # Skip bare newlines in RTF
+                i += 1
             else:
-                # Plain text - collect until next control character
                 text_start = i
                 while i < length and rtf_body[i] not in '\\{}' and rtf_body[i] not in '\r\n':
                     i += 1
@@ -1044,8 +1123,14 @@ class RTFManipulator:
                 code = ord(ch)
                 if code > 0xFFFF:
                     code -= 0x10000
-                signed = code if code <= 32767 else code - 65536
-                result.append(f'\\u{signed}?')
+                    high = 0xD800 + ((code >> 10) & 0x3FF)
+                    low = 0xDC00 + (code & 0x3FF)
+                    for surrogate in (high, low):
+                        signed = surrogate if surrogate <= 32767 else surrogate - 65536
+                        result.append(f'\\u{signed}?')
+                else:
+                    signed = code if code <= 32767 else code - 65536
+                    result.append(f'\\u{signed}?')
             else:
                 result.append(ch)
         return ''.join(result)

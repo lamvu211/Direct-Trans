@@ -16,6 +16,9 @@ _EM_EDIT_CLASS_PREFIXES = ("Edit", "RichEdit", "RICHEDIT")
 
 _WECHAT_PROCESS_NAMES = frozenset({"wechat.exe", "weixin.exe"})
 
+_SMTO_ABORTIFHUNG = 0x0002
+_SENDMESSAGE_TIMEOUT_MS = 1000
+
 
 class GUITHREADINFO(ctypes.Structure):
     _fields_ = [
@@ -104,6 +107,24 @@ def _foreground_focus_hwnd() -> int | None:
     return int(focus) if focus else None
 
 
+def _send_message_timeout(hwnd: int, msg: int, wparam=0, lparam=0) -> int | None:
+    """SendMessage with timeout so hung targets do not block the caller indefinitely."""
+    result = ctypes.c_ulonglong(0)
+    user32 = ctypes.windll.user32
+    ret = user32.SendMessageTimeoutW(
+        hwnd,
+        msg,
+        wparam,
+        lparam,
+        _SMTO_ABORTIFHUNG,
+        _SENDMESSAGE_TIMEOUT_MS,
+        ctypes.byref(result),
+    )
+    if not ret:
+        return None
+    return int(result.value)
+
+
 def _parse_em_getsel(result) -> tuple[int, int]:
     if isinstance(result, tuple) and len(result) >= 2:
         return int(result[0]), int(result[1])
@@ -138,8 +159,15 @@ def capture_selection(focus_hwnd: int | None = None) -> dict | None:
     if not is_em_edit_hwnd(hwnd):
         return None
     try:
-        result = win32api.SendMessage(hwnd, win32con.EM_GETSEL, 0, 0)
-        start, end = _parse_em_getsel(result)
+        start_dword = ctypes.c_ulong(0)
+        end_dword = ctypes.c_ulong(0)
+        _send_message_timeout(
+            hwnd,
+            win32con.EM_GETSEL,
+            ctypes.byref(start_dword),
+            ctypes.byref(end_dword),
+        )
+        start, end = int(start_dword.value), int(end_dword.value)
         if end <= start:
             return None
         return {
@@ -165,7 +193,8 @@ def restore_selection(state: dict | None) -> bool:
         end = int(state["sel_end"])
         if end <= start:
             return False
-        win32api.SendMessage(hwnd, win32con.EM_SETSEL, start, end)
+        if _send_message_timeout(hwnd, win32con.EM_SETSEL, start, end) is None:
+            return False
         return True
     except Exception as e:
         logging.debug("restore_selection failed: %s", e)
