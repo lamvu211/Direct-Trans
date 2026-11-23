@@ -16,8 +16,16 @@ echo Stopping DirectTrans processes...
 powershell -NoProfile -Command "Get-Process -Name 'DirectTrans*' -ErrorAction SilentlyContinue | Stop-Process -Force" >nul 2>&1
 timeout /t 2 /nobreak >nul
 
-pip install -r requirements.txt
-pip install pyinstaller
+python -m pip install -r requirements.txt
+if errorlevel 1 (
+  echo ERROR: pip install requirements.txt failed.
+  exit /b 1
+)
+python -m pip install pyinstaller
+if errorlevel 1 (
+  echo ERROR: pip install pyinstaller failed.
+  exit /b 1
+)
 
 echo Building DirectTrans v%APP_VERSION%...
 python -m PyInstaller --clean --noconfirm DirectTrans.spec

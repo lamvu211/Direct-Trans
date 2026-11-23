@@ -8,13 +8,13 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
+import ui.qt.dispatch  # noqa: F401 — ensures patch target exists when run standalone
+
 from config import Config
 
 
 class TestUpdaterRegression(unittest.TestCase):
     def test_newer_version_schedules_dialog_without_name_error(self):
-        cfg_path_holder = []
-
         def run_thread_inline(target=None, daemon=None):
             mock = MagicMock()
             mock.start = lambda: target()
