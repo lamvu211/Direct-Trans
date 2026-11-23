@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+import shiboken6
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
@@ -170,7 +171,7 @@ class HotkeyDialog(QDialog):
                 if combo_parts:
                     current_combo = "+".join(combo_parts)
                     self._recorded[0] = current_combo
-                    run_on_main(lambda c=current_combo: self._combo_edit.setText(c))
+                    run_on_main(self._set_combo_text_safe, current_combo)
             if e.event_type == "up" and not self._pressed:
                 final_combo = self._recorded[0]
                 if final_combo:
@@ -179,18 +180,25 @@ class HotkeyDialog(QDialog):
                     if has_main:
                         combo_lower = final_combo.lower()
                         if any(hk.get("key_combo", "").lower() == combo_lower for hk in self.existing):
-                            run_on_main(
-                                lambda: QMessageBox.warning(
-                                    self, self._t["dialog_dup_title"], self._t["dialog_dup_msg"]
-                                )
-                            )
+                            run_on_main(self._show_duplicate_warning_safe)
                             self._accumulated.clear()
                             self._recorded[0] = None
                         else:
-                            self._stop_detect()
+                            self._detect["active"] = False
+                            run_on_main(self._stop_detect)
 
         import keyboard
         self._detect["hook_id"] = keyboard.hook(hook_callback)
+
+    def _set_combo_text_safe(self, text: str) -> None:
+        if shiboken6.isValid(self) and shiboken6.isValid(self._combo_edit):
+            self._combo_edit.setText(text)
+
+    def _show_duplicate_warning_safe(self) -> None:
+        if shiboken6.isValid(self):
+            QMessageBox.warning(
+                self, self._t["dialog_dup_title"], self._t["dialog_dup_msg"]
+            )
 
     def _stop_detect(self):
         self._detect["active"] = False
@@ -201,7 +209,11 @@ class HotkeyDialog(QDialog):
             except Exception:
                 pass
             self._detect["hook_id"] = None
-        if self._combo_edit.text() == self._t["dialog_recording"]:
+        if (
+            shiboken6.isValid(self)
+            and shiboken6.isValid(self._combo_edit)
+            and self._combo_edit.text() == self._t["dialog_recording"]
+        ):
             if self._edit:
                 self._combo_edit.setText(self._original_combo)
             else:
@@ -246,6 +258,10 @@ class HotkeyDialog(QDialog):
             self.config.add_hotkey(combo, lang_code, lang_name, mode)
         self._stop_detect()
         self.accept()
+
+    def done(self, result: int) -> None:
+        self._stop_detect()
+        super().done(result)
 
     def closeEvent(self, event):
         self._stop_detect()

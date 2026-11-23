@@ -50,6 +50,8 @@ class HotkeyManageDialog(QDialog):
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
 
+        self._hotkeys_dirty = False
+
         root = QVBoxLayout(self)
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(8)
@@ -59,7 +61,13 @@ class HotkeyManageDialog(QDialog):
         self._list = QVBoxLayout(host)
         self._list.setContentsMargins(0, 2, 0, 2)
         self._list.setSpacing(3)
-        root.addWidget(host)
+
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setWidget(host)
+        root.addWidget(self._scroll, 1)
 
         bottom_bar = QHBoxLayout()
         bottom_bar.setContentsMargins(0, 2, 0, 0)
@@ -99,10 +107,19 @@ class HotkeyManageDialog(QDialog):
         QTimer.singleShot(0, self._center_on_parent)
 
     def _update_size(self):
-        if self.layout() is not None:
-            self.layout().activate()
-            hint = self.layout().sizeHint()
-            self.setFixedSize(480, hint.height())
+        max_dialog_h = 420
+        screen = self.screen()
+        if screen is not None:
+            avail_h = screen.availableGeometry().height()
+            if avail_h > 0:
+                max_dialog_h = min(max_dialog_h, int(avail_h * 0.7))
+        rows = self._list.count()
+        row_h = 24
+        spacing = self._list.spacing()
+        content_h = rows * row_h + max(0, rows - 1) * spacing + 4
+        chrome_h = 56  # margins (20) + spacing (8) + bottom_bar (28)
+        desired_h = max(100, min(max_dialog_h, content_h + chrome_h))
+        self.setFixedSize(480, desired_h)
         if self.isVisible():
             self._center_on_parent()
 
@@ -165,8 +182,15 @@ class HotkeyManageDialog(QDialog):
     def _notify(self):
         if self.on_save_callback:
             self.on_save_callback()
-        if self.hotkey_manager:
+        # Defer hotkey_manager.reload() until dialog closes so pause_translation_hotkeys
+        # remains active while the user continues adding/editing hotkeys in this dialog.
+        self._hotkeys_dirty = True
+
+    def done(self, result: int) -> None:
+        if self._hotkeys_dirty and self.hotkey_manager:
+            self._hotkeys_dirty = False
             self.hotkey_manager.reload()
+        super().done(result)
 
     def _on_delete(self, hotkey_id: str):
         self.config.remove_hotkey(hotkey_id)

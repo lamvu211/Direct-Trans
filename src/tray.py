@@ -33,6 +33,8 @@ class TrayIcon:
         self.icon = None
         self.config = config
         self._menu_update_timer: threading.Timer | None = None
+        self._timer_lock = threading.Lock()
+        self._stopped = False
 
         image = self._load_icon_image()
 
@@ -68,7 +70,8 @@ class TrayIcon:
         if os.path.exists(icon_path):
             try:
                 logging.info(f"Loading system tray icon from: {icon_path}")
-                return Image.open(icon_path)
+                with Image.open(icon_path) as img:
+                    return img.copy()
             except Exception as e:
                 logging.error(f"Failed to load icon from path: {e}")
 
@@ -116,20 +119,24 @@ class TrayIcon:
 
     def _schedule_menu_refresh(self) -> None:
         """Refresh menu after the context menu closes (avoids pystray deadlocks on Windows)."""
-        if not self.icon:
-            return
-        if self._menu_update_timer is not None:
-            self._menu_update_timer.cancel()
-        self._menu_update_timer = threading.Timer(0.15, self._apply_menu_refresh)
-        self._menu_update_timer.daemon = True
-        self._menu_update_timer.start()
+        with self._timer_lock:
+            if self._stopped or not self.icon:
+                return
+            if self._menu_update_timer is not None:
+                self._menu_update_timer.cancel()
+            timer = threading.Timer(0.15, self._apply_menu_refresh)
+            timer.daemon = True
+            self._menu_update_timer = timer
+            timer.start()
 
     def _apply_menu_refresh(self) -> None:
-        self._menu_update_timer = None
-        if not self.icon:
-            return
+        with self._timer_lock:
+            self._menu_update_timer = None
+            if self._stopped or not self.icon:
+                return
+            icon = self.icon
         try:
-            self.icon.update_menu()
+            icon.update_menu()
         except Exception as e:
             logging.debug("Tray menu refresh skipped: %s", e)
 
@@ -157,9 +164,11 @@ class TrayIcon:
 
     def stop(self):
         """Stop the tray icon."""
-        if self._menu_update_timer is not None:
-            self._menu_update_timer.cancel()
-            self._menu_update_timer = None
+        with self._timer_lock:
+            self._stopped = True
+            if self._menu_update_timer is not None:
+                self._menu_update_timer.cancel()
+                self._menu_update_timer = None
         if self.icon:
             try:
                 self.icon.stop()

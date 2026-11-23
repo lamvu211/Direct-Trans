@@ -17,7 +17,7 @@ LANGUAGES = [
     ("Türkçe (Turkish)", "tr"), ("العربية (Arabic)", "ar"),
     ("हिन्दी (Hindi)", "hi"), ("ภาษาไทย (Thai)", "th"),
     ("Bahasa Indonesia", "id"), ("Bahasa Melayu", "ms"),
-    ("Tiếng Lào (Lao)", "lo"), ("ភាសាខ្mែរ (Khmer)", "km"),
+    ("Tiếng Lào (Lao)", "lo"), ("ភាសាខ្មែរ (Khmer)", "km"),
     ("Burmese", "my"), ("Filipino", "fil"),
     ("Svenska (Swedish)", "sv"), ("Norsk (Norwegian)", "no"),
     ("Dansk (Danish)", "da"), ("Suomi (Finnish)", "fi"),

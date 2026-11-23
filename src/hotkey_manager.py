@@ -9,6 +9,8 @@ from ctypes import wintypes
 import time
 
 user32 = ctypes.windll.user32
+user32.VkKeyScanW.argtypes = [ctypes.c_ushort]
+user32.VkKeyScanW.restype = ctypes.c_short
 
 MOD_ALT = 0x0001
 MOD_CONTROL = 0x0002
@@ -153,34 +155,33 @@ class HotkeyManager:
         # Register initial
         self._do_register_all(registered_hotkeys)
 
-        while True:
-            bRet = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
-            if bRet == 0 or bRet == -1:
-                break
-            
-            if msg.message == WM_HOTKEY:
-                hk_id = msg.wParam
-                if hk_id in registered_hotkeys:
-                    hk_config = registered_hotkeys[hk_id]
-                    # Callback spawns its own worker; keep message loop responsive.
-                    try:
-                        self.on_hotkey_triggered(hk_config)
-                    except Exception as e:
-                        logging.error("Hotkey callback failed: %s", e)
-            
-            elif msg.message == UPDATE_HOTKEYS_MSG:
-                # wparam 1 means register_all, wparam 0 means unregister_all
-                if msg.wParam == 1:
-                    self._do_register_all(registered_hotkeys)
-                else:
-                    self._do_unregister_all(registered_hotkeys)
-            
-            elif msg.message == WM_QUIT:
-                self._do_unregister_all(registered_hotkeys)
-                break
-            
-            user32.TranslateMessage(ctypes.byref(msg))
-            user32.DispatchMessageW(ctypes.byref(msg))
+        try:
+            while True:
+                bRet = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                if bRet == 0 or bRet == -1:
+                    break
+
+                if msg.message == WM_HOTKEY:
+                    hk_id = msg.wParam
+                    if hk_id in registered_hotkeys:
+                        hk_config = registered_hotkeys[hk_id]
+                        # Callback spawns its own worker; keep message loop responsive.
+                        try:
+                            self.on_hotkey_triggered(hk_config)
+                        except Exception as e:
+                            logging.error("Hotkey callback failed: %s", e)
+
+                elif msg.message == UPDATE_HOTKEYS_MSG:
+                    # wparam 1 means register_all, wparam 0 means unregister_all
+                    if msg.wParam == 1:
+                        self._do_register_all(registered_hotkeys)
+                    else:
+                        self._do_unregister_all(registered_hotkeys)
+
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            self._do_unregister_all(registered_hotkeys)
 
     def _do_register_all(self, registered_hotkeys):
         self._do_unregister_all(registered_hotkeys)

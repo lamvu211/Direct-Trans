@@ -7,6 +7,7 @@ import os
 import sys
 import webbrowser
 
+import shiboken6
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCloseEvent, QIcon
 from PySide6.QtWidgets import (
@@ -292,16 +293,22 @@ class QtSettingsWindow(QWidget):
         from updater import check_for_updates_in_background
 
         def on_finish(status, val):
+            if not shiboken6.isValid(self) or not shiboken6.isValid(self._update_btn):
+                return
             t = self._t()
             if status == "up_to_date":
                 msg = t.get("status_up_to_date", "Bạn đang dùng bản mới nhất v{}").format(val)
                 self._update_btn.setText("✓ " + t.get("update_btn_header", "Cập nhật"))
                 self._update_btn.setToolTip(msg)
                 from ui.qt.dispatch import schedule_ms
-                schedule_ms(2500, lambda: (
-                    self._update_btn.setText(self._t().get("update_btn_header", "Cập nhật")),
-                    self._update_btn.setToolTip(self._t().get("update_tip", "Kiểm tra cập nhật")),
-                ))
+
+                def _reset_update_btn():
+                    if not shiboken6.isValid(self) or not shiboken6.isValid(self._update_btn):
+                        return
+                    self._update_btn.setText(self._t().get("update_btn_header", "Cập nhật"))
+                    self._update_btn.setToolTip(self._t().get("update_tip", "Kiểm tra cập nhật"))
+
+                schedule_ms(2500, _reset_update_btn)
 
         check_for_updates_in_background(None, self.config, force=True, on_finish=on_finish)
 
@@ -441,6 +448,8 @@ class QtSettingsWindow(QWidget):
             QTimer.singleShot(0, self._apply_win32_foreground)
 
     def _apply_win32_foreground(self) -> None:
+        if not shiboken6.isValid(self):
+            return
         try:
             from win32_foreground import bring_qt_widget_to_foreground
 
