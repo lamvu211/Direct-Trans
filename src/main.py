@@ -12,11 +12,21 @@ import winerror
 import threading
 import logging
 
+def _resolve_log_dir() -> str:
+    if getattr(sys, 'frozen', False):
+        local_appdata = (
+            os.environ.get('LOCALAPPDATA')
+            or os.environ.get('APPDATA')
+            or os.path.expanduser('~')
+        )
+        log_dir = os.path.join(local_appdata, 'DirectTrans', 'logs')
+        os.makedirs(log_dir, exist_ok=True)
+        return log_dir
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
 # Define LOG_DIR early for single instance signaling and logging
-if getattr(sys, 'frozen', False):
-    LOG_DIR = os.path.dirname(sys.executable)
-else:
-    LOG_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LOG_DIR = _resolve_log_dir()
 
 
 def _boot_trace(msg: str) -> None:
@@ -155,12 +165,23 @@ class DirectTransApp:
         self._startup_splash = None
         self._win32_startup_splash = None
         self.translation_thread = None
+        self._gen_lock = threading.Lock()
+        self._clipboard_lock = threading.Lock()
         self._current_generation = 0
         self.config._theme_listener = self._on_ui_theme_changed
 
+    def _next_generation(self) -> int:
+        with self._gen_lock:
+            self._current_generation += 1
+            return self._current_generation
+
+    def _is_current_generation(self, generation: int) -> bool:
+        with self._gen_lock:
+            return generation == self._current_generation
+
     def cancel_ongoing_translations(self) -> None:
         """Invalidate in-flight hotkey/popup translations (e.g. before API Test)."""
-        self._current_generation += 1
+        self._next_generation()
         try:
             from ui.qt.popup_window import QtPopupWindow
 
@@ -188,8 +209,7 @@ class DirectTransApp:
             logging.warning("Ignored popup provider change with invalid key: %r", provider_key)
             return
 
-        self._current_generation += 1
-        work_generation = self._current_generation
+        work_generation = self._next_generation()
 
         self.config.set_provider(provider_key)
         self._sync_settings_provider(provider_key)
@@ -236,7 +256,7 @@ class DirectTransApp:
                     )
 
                 def finish_ok():
-                    if work_generation != self._current_generation:
+                    if not self._is_current_generation(work_generation):
                         return
                     if not popup._is_alive():
                         return
@@ -251,7 +271,7 @@ class DirectTransApp:
                 err = format_translation_error_title(e, ui_lang)
 
                 def finish_err():
-                    if work_generation != self._current_generation:
+                    if not self._is_current_generation(work_generation):
                         return
                     if not popup._is_alive():
                         return
@@ -391,20 +411,21 @@ class DirectTransApp:
 
     def _on_hotkey(self, hotkey_config: dict):
         """Callback when user presses a registered hotkey."""
-        now = time.time()
-        if now - getattr(self, "_last_hotkey_time", 0.0) < 0.4:
-            # Debounce duplicate/bounced hotkey events within 400ms silently
-            return
-        self._last_hotkey_time = now
+        with self._gen_lock:
+            now = time.time()
+            if now - getattr(self, "_last_hotkey_time", 0.0) < 0.4:
+                # Debounce duplicate/bounced hotkey events within 400ms silently
+                return
+            self._last_hotkey_time = now
 
-        if not self.enabled:
-            logging.info("Hotkey pressed but app is paused.")
-            return
-        if not self._gui_ready:
-            return
+            if not self.enabled:
+                logging.info("Hotkey pressed but app is paused.")
+                return
+            if not self._gui_ready:
+                return
 
-        self._current_generation += 1
-        generation = self._current_generation
+            self._current_generation += 1
+            generation = self._current_generation
 
         logging.info(f"Hotkey triggered for language: {hotkey_config.get('target_language_code')} (Mode: {hotkey_config.get('mode')})")
 
@@ -482,18 +503,26 @@ class DirectTransApp:
         except Exception:
             original_hwnd = None
 
-        # 1. Get selected text
-        try:
-            selected_text, selected_rtf, clipboard_hints, selection_state = (
-                ClipboardUtil.get_selected_text()
-            )
-        except Exception as e:
-            logging.error(f"Failed to get selected text from clipboard: {e}")
-            self._show_error_popup(
-                msgs.get('err_clipboard_msg', 'Không thể lấy văn bản từ clipboard.'),
-                target_lang_name,
-                target_lang_code,
-            )
+        # 1. Get selected text (serialized so overlapping hotkeys cannot clobber clipboard)
+        with self._clipboard_lock:
+            if not self._is_current_generation(generation):
+                return
+            try:
+                selected_text, selected_rtf, clipboard_hints, selection_state = (
+                    ClipboardUtil.get_selected_text()
+                )
+            except Exception as e:
+                if not self._is_current_generation(generation):
+                    return
+                logging.error(f"Failed to get selected text from clipboard: {e}")
+                self._show_error_popup(
+                    msgs.get('err_clipboard_msg', 'Không thể lấy văn bản từ clipboard.'),
+                    target_lang_name,
+                    target_lang_code,
+                )
+                return
+
+        if not self._is_current_generation(generation):
             return
 
         if not selected_text or not selected_text.strip():
@@ -511,12 +540,22 @@ class DirectTransApp:
         # 2. If popup mode, show loading popup (API runs in parallel with UI build)
         popup_holder: dict = {"popup": None}
 
+        def _close_stale_popup():
+            p = popup_holder.get("popup")
+            if p is not None and p._is_alive():
+                try:
+                    p.close()
+                except Exception:
+                    pass
+
         if mode == MODE_POPUP:
-            if generation != self._current_generation:
+            if not self._is_current_generation(generation):
                 return
             logging.info("Spawning translation popup window.")
 
             def create_popup():
+                if not self._is_current_generation(generation):
+                    return
                 p = PopupWindow(self.config)
                 p.set_provider_change_callback(
                     lambda popup, key: self._on_popup_provider_changed(popup, key)
@@ -535,7 +574,9 @@ class DirectTransApp:
 
             self._run_on_main(create_popup)
 
-        if generation != self._current_generation:
+        if not self._is_current_generation(generation):
+            if mode == MODE_POPUP:
+                self._run_on_main(_close_stale_popup)
             return
 
         # 3. Translate
@@ -559,15 +600,25 @@ class DirectTransApp:
             provider_used = translation.provider
             logging.info("Translation process completed successfully.")
         except Exception as e:
-            if generation != self._current_generation:
+            if not self._is_current_generation(generation):
+                if mode == MODE_POPUP:
+                    self._run_on_main(_close_stale_popup)
                 return
             err_msg = format_translation_error_title(e, ui_lang)
             logging.error(f"Translation failed: {err_msg}")
 
             def show_trans_error():
                 p = popup_holder.get("popup")
+                if not self._is_current_generation(generation):
+                    if p is not None and p._is_alive():
+                        try:
+                            p.close()
+                        except Exception:
+                            pass
+                    return
                 if p is not None:
-                    p.show_error(err_msg)
+                    if p._is_alive():
+                        p.show_error(err_msg)
                 else:
                     self._show_error_popup(
                         err_msg,
@@ -585,14 +636,25 @@ class DirectTransApp:
                 )
             return
 
-        if generation != self._current_generation:
+        if not self._is_current_generation(generation):
+            if mode == MODE_POPUP:
+                self._run_on_main(_close_stale_popup)
             return
 
         # 4. Output result
         if mode == MODE_POPUP:
             def _finish_popup():
                 p = popup_holder.get("popup")
+                if not self._is_current_generation(generation):
+                    if p is not None and p._is_alive():
+                        try:
+                            p.close()
+                        except Exception:
+                            pass
+                    return
                 if p is not None:
+                    if not p._is_alive():
+                        return
                     p.update_text(translated, provider_key=provider_used)
                 else:
                     self._show_result_popup(
@@ -607,40 +669,44 @@ class DirectTransApp:
                         selection_state,
                     )
 
-            if generation != self._current_generation:
+            if not self._is_current_generation(generation):
+                self._run_on_main(_close_stale_popup)
                 return
             self._run_on_main(_finish_popup)
         elif mode == MODE_REPLACE:
-            if generation != self._current_generation:
-                return
-            try:
-                ClipboardUtil.replace_selected_text(
-                    translated,
-                    selected_rtf,
-                    target_lang_code,
-                    original_text=selected_text,
-                    target_hwnd=original_hwnd,
-                    clipboard_hints=clipboard_hints,
-                    selection_state=selection_state,
-                )
-            except Exception:
-                def show_fallback():
-                    p = PopupWindow(self.config)
-                    p.set_provider_change_callback(
-                        lambda popup, key: self._on_popup_provider_changed(popup, key)
-                    )
-                    p.show(
-                        translated_text=translated,
-                        target_lang=target_lang_name,
-                        original_rtf=selected_rtf,
-                        target_lang_code=target_lang_code,
-                        original_hwnd=original_hwnd,
+            with self._clipboard_lock:
+                if not self._is_current_generation(generation):
+                    return
+                try:
+                    ClipboardUtil.replace_selected_text(
+                        translated,
+                        selected_rtf,
+                        target_lang_code,
                         original_text=selected_text,
-                        provider_key=provider_used,
+                        target_hwnd=original_hwnd,
                         clipboard_hints=clipboard_hints,
                         selection_state=selection_state,
                     )
-                self._run_on_main(show_fallback)
+                except Exception:
+                    def show_fallback():
+                        if not self._is_current_generation(generation):
+                            return
+                        p = PopupWindow(self.config)
+                        p.set_provider_change_callback(
+                            lambda popup, key: self._on_popup_provider_changed(popup, key)
+                        )
+                        p.show(
+                            translated_text=translated,
+                            target_lang=target_lang_name,
+                            original_rtf=selected_rtf,
+                            target_lang_code=target_lang_code,
+                            original_hwnd=original_hwnd,
+                            original_text=selected_text,
+                            provider_key=provider_used,
+                            clipboard_hints=clipboard_hints,
+                            selection_state=selection_state,
+                        )
+                    self._run_on_main(show_fallback)
 
     def _dismiss_startup_splash(self) -> None:
         win32_splash = getattr(self, "_win32_startup_splash", None)
@@ -713,6 +779,24 @@ class DirectTransApp:
         finally:
             self._dismiss_startup_splash()
 
+    @staticmethod
+    def _parse_autostart_command(reg_value: str) -> tuple[str, str]:
+        """Return (exe_path, remaining_args) from a Windows Run registry command line."""
+        val = (reg_value or "").strip()
+        if not val:
+            return "", ""
+        if val.startswith('"'):
+            end = val.find('"', 1)
+            if end != -1:
+                return val[1:end], val[end + 1:].strip()
+            return val[1:].strip(), ""
+        from constants import WINDOWS_AUTOSTART_ARG
+        if WINDOWS_AUTOSTART_ARG in val:
+            before, after = val.split(WINDOWS_AUTOSTART_ARG, 1)
+            return before.strip(), f"{WINDOWS_AUTOSTART_ARG} {after}".strip()
+        parts = val.split(None, 1)
+        return parts[0], (parts[1] if len(parts) > 1 else "")
+
     def _heal_auto_start_path(self):
         """If auto-start is enabled, update registry to point to the current exe.
         Ensures upgrading between versions keeps startup working.
@@ -723,20 +807,24 @@ class DirectTransApp:
             return
         try:
             import winreg
-            key = winreg.OpenKey(
+            with winreg.OpenKey(
                 winreg.HKEY_CURRENT_USER,
                 r"Software\Microsoft\Windows\CurrentVersion\Run",
                 0, winreg.KEY_READ
-            )
-            current_val, _ = winreg.QueryValueEx(key, "DirectTrans")
-            winreg.CloseKey(key)
+            ) as key:
+                current_val, _ = winreg.QueryValueEx(key, "DirectTrans")
 
             from constants import WINDOWS_AUTOSTART_ARG
 
             expected_exe = sys.executable
-            registered_path = current_val.strip('"').split()[0].strip('"')
-            needs_flag = WINDOWS_AUTOSTART_ARG not in current_val
-            if registered_path != expected_exe or needs_flag:
+            registered_path, remainder = self._parse_autostart_command(current_val)
+            needs_flag = WINDOWS_AUTOSTART_ARG not in remainder.split()
+            path_mismatch = (
+                not registered_path
+                or os.path.normcase(os.path.normpath(registered_path))
+                != os.path.normcase(os.path.normpath(expected_exe))
+            )
+            if path_mismatch or needs_flag:
                 logging.info(
                     "Auto-start registry outdated (%s), rewriting with %s.",
                     current_val,
@@ -788,6 +876,23 @@ class DirectTransApp:
                 pass
         if getattr(self, "qt_app", None):
             self.qt_app.quit()
+        # Wait for any in-flight config write to complete before forceful exit
+        cfg_lock = getattr(getattr(self, "config", None), "_lock", None)
+        if cfg_lock is not None:
+            try:
+                with cfg_lock:
+                    pass
+            except Exception:
+                pass
+        for handler in list(logging.root.handlers):
+            try:
+                handler.flush()
+            except Exception:
+                pass
+        try:
+            logging.shutdown()
+        except Exception:
+            pass
         os._exit(0)
 
 

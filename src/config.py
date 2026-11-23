@@ -3,11 +3,17 @@ config.py - Configuration management for DirectTrans.
 Handles load/save of config.json, hotkey management, and Windows auto-start registry.
 """
 
-import json
-import os
-import sys
-import uuid
+import base64
 import copy
+import json
+import logging
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import uuid
+from datetime import datetime
 
 from constants import (
     DEFAULT_GEMINI_MODEL,
@@ -61,6 +67,7 @@ class Config:
     }
 
     def __init__(self):
+        self._lock = threading.RLock()
         self.config_path = self._resolve_config_path()
         self._was_created = False
         self._theme_listener = None
@@ -71,11 +78,12 @@ class Config:
 
     def reset_provider_models_to_defaults(self):
         """Reset AI model names to defaults (manual packaged exe launch only)."""
-        defaults = self.DEFAULT_CONFIG
-        self.data["gemini_model"] = defaults["gemini_model"]
-        self.data["groq_model"] = defaults["groq_model"]
-        self.data["nvidia_model"] = defaults["nvidia_model"]
-        self.save()
+        with self._lock:
+            defaults = self.DEFAULT_CONFIG
+            self.data["gemini_model"] = defaults["gemini_model"]
+            self.data["groq_model"] = defaults["groq_model"]
+            self.data["nvidia_model"] = defaults["nvidia_model"]
+            self.save()
 
     def _migrate_legacy_providers(self) -> None:
         """Migrate Mistral / OpenRouter settings to NVIDIA NIM (one-time on load)."""
@@ -116,35 +124,73 @@ class Config:
             self.save()
 
     def _resolve_config_path(self) -> str:
-        if getattr(sys, 'frozen', False):
-            base = os.path.dirname(sys.executable)
-        else:
-            base = os.path.join(os.environ.get('APPDATA', ''), 'DirectTrans')
-            os.makedirs(base, exist_ok=True)
-        return os.path.join(base, 'config.json')
+        appdata = os.environ.get('APPDATA') or os.path.expanduser('~')
+        base = os.path.join(appdata, 'DirectTrans')
+        os.makedirs(base, exist_ok=True)
+        target_path = os.path.join(base, 'config.json')
+        if getattr(sys, 'frozen', False) and not os.path.exists(target_path):
+            legacy_path = os.path.join(os.path.dirname(sys.executable), 'config.json')
+            if os.path.isfile(legacy_path):
+                try:
+                    shutil.copy2(legacy_path, target_path)
+                    logging.info("Migrated legacy config.json from %s to %s", legacy_path, target_path)
+                except OSError as e:
+                    logging.warning("Failed to migrate legacy config.json from %s: %s", legacy_path, e)
+        return target_path
+
+    def _backup_corrupt_config(self, exc: Exception) -> str | None:
+        """Back up a corrupt config.json before resetting to defaults."""
+        if not os.path.exists(self.config_path):
+            return None
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup_path = f"{self.config_path}.corrupt.{ts}.bak"
+        counter = 1
+        while os.path.exists(backup_path):
+            backup_path = f"{self.config_path}.corrupt.{ts}_{counter}.bak"
+            counter += 1
+        try:
+            shutil.copy2(self.config_path, backup_path)
+            logging.warning(
+                "Corrupt config.json (%s); backed up to %s before resetting to defaults.",
+                exc,
+                backup_path,
+            )
+            return backup_path
+        except OSError as backup_err:
+            logging.warning(
+                "Corrupt config.json (%s); failed to create backup %s: %s",
+                exc,
+                backup_path,
+                backup_err,
+            )
+            return None
 
     def _load(self) -> dict:
-        if not os.path.exists(self.config_path):
-            data = copy.deepcopy(self.DEFAULT_CONFIG)
-            self._write(data)
-            self._was_created = True
-            return data
+        with self._lock:
+            if not os.path.exists(self.config_path):
+                data = copy.deepcopy(self.DEFAULT_CONFIG)
+                self._write(data)
+                self._was_created = True
+                return data
 
-        try:
-            with open(self.config_path, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-        except (json.JSONDecodeError, IOError, OSError):
-            # Corrupt config file - reset to defaults
-            data = copy.deepcopy(self.DEFAULT_CONFIG)
-            self._write(data)
-            return data
+            try:
+                with open(self.config_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
+                if not isinstance(data, dict):
+                    raise ValueError(f"Expected JSON object, got {type(data).__name__}")
+            except (json.JSONDecodeError, ValueError, IOError, OSError) as exc:
+                # Corrupt config file - preserve backup before resetting to defaults
+                self._backup_corrupt_config(exc)
+                data = copy.deepcopy(self.DEFAULT_CONFIG)
+                self._write(data)
+                return data
 
-        # Merge with defaults to fill in any missing keys
-        merged = copy.deepcopy(self.DEFAULT_CONFIG)
-        self._deep_merge(merged, data)
-        if not isinstance(merged.get("version_skip_until"), dict):
-            merged["version_skip_until"] = {}
-        return merged
+            # Merge with defaults to fill in any missing keys
+            merged = copy.deepcopy(self.DEFAULT_CONFIG)
+            self._deep_merge(merged, data)
+            if not isinstance(merged.get("version_skip_until"), dict):
+                merged["version_skip_until"] = {}
+            return merged
 
     def _deep_merge(self, base: dict, override: dict):
         """Recursively merge override into base, keeping base defaults for missing keys."""
@@ -155,33 +201,83 @@ class Config:
                 base[key] = value
 
     def _write(self, data: dict):
-        with open(self.config_path, 'w', encoding='utf-8') as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
+        with self._lock:
+            parent_dir = os.path.dirname(os.path.abspath(self.config_path))
+            os.makedirs(parent_dir, exist_ok=True)
+            tmp_path = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode='w',
+                    encoding='utf-8',
+                    dir=parent_dir,
+                    prefix='.config.',
+                    suffix='.tmp',
+                    delete=False,
+                ) as tmp_f:
+                    tmp_path = tmp_f.name
+                    json.dump(data, tmp_f, indent=2, ensure_ascii=False)
+                    tmp_f.flush()
+                    os.fsync(tmp_f.fileno())
+                os.replace(tmp_path, self.config_path)
+            except Exception:
+                if tmp_path and os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+                raise
 
     def save(self):
-        self._write(self.data)
+        with self._lock:
+            self._write(self.data)
+
+    _DPAPI_PREFIX = "dpapi:"
+    _FALLBACK_B64_PREFIX = "b64:"
 
     def _encrypt_key(self, plain_text: str) -> str:
         if not plain_text:
             return ""
         try:
             import win32crypt
-            encrypted_bytes = win32crypt.CryptProtectData(plain_text.encode('utf-8'), None, None, None, None, 0)
-            return encrypted_bytes.hex()
-        except Exception:
-            return plain_text
+            encrypted_bytes = win32crypt.CryptProtectData(
+                plain_text.encode('utf-8'), None, None, None, None, 0
+            )
+            return f"{self._DPAPI_PREFIX}{encrypted_bytes.hex()}"
+        except Exception as e:
+            logging.warning(
+                "DPAPI encryption unavailable (%s); storing API key with base64 fallback.",
+                e,
+            )
+            encoded = base64.b64encode(plain_text.encode('utf-8')).decode('ascii')
+            return f"{self._FALLBACK_B64_PREFIX}{encoded}"
 
-    def _decrypt_key(self, cipher_hex: str) -> str:
-        if not cipher_hex:
+    def _decrypt_key(self, stored: str) -> str:
+        if not stored:
             return ""
+        if stored.startswith(self._FALLBACK_B64_PREFIX):
+            try:
+                raw = stored[len(self._FALLBACK_B64_PREFIX):]
+                return base64.b64decode(raw.encode('ascii')).decode('utf-8')
+            except Exception as e:
+                logging.warning("Decode fallback API key failed: %s", e)
+                return ""
+        cipher_hex = (
+            stored[len(self._DPAPI_PREFIX):]
+            if stored.startswith(self._DPAPI_PREFIX)
+            else stored
+        )
         try:
             import win32crypt
             cipher_bytes = bytes.fromhex(cipher_hex)
-            _, decrypted_bytes = win32crypt.CryptUnprotectData(cipher_bytes, None, None, None, 0)
+            _, decrypted_bytes = win32crypt.CryptUnprotectData(
+                cipher_bytes, None, None, None, 0
+            )
             return decrypted_bytes.decode('utf-8')
         except Exception as e:
-            import logging
-            logging.warning(f"Decrypt API key failed: {e}. Key might be corrupted or from a different user context.")
+            logging.warning(
+                "Decrypt API key failed: %s. Key might be corrupted or from a different user context.",
+                e,
+            )
             return ""
 
     # --- UI ---
@@ -348,67 +444,70 @@ class Config:
     def set_auto_start(self, enabled: bool) -> bool:
         try:
             import winreg
-            import logging
-            key = winreg.OpenKey(
+            with winreg.OpenKey(
                 winreg.HKEY_CURRENT_USER,
                 r"Software\Microsoft\Windows\CurrentVersion\Run",
                 0, winreg.KEY_SET_VALUE
-            )
-            if enabled:
-                if getattr(sys, 'frozen', False):
-                    exe_path = f'"{sys.executable}" {WINDOWS_AUTOSTART_ARG}'
+            ) as key:
+                if enabled:
+                    if getattr(sys, 'frozen', False):
+                        exe_path = f'"{sys.executable}" {WINDOWS_AUTOSTART_ARG}'
+                    else:
+                        main_path = os.path.abspath(os.path.join(
+                            os.path.dirname(__file__), 'main.py'
+                        ))
+                        exe_path = f'"{sys.executable}" "{main_path}"'
+                    winreg.SetValueEx(key, "DirectTrans", 0, winreg.REG_SZ, exe_path)
                 else:
-                    main_path = os.path.abspath(os.path.join(
-                        os.path.dirname(__file__), 'main.py'
-                    ))
-                    exe_path = f'"{sys.executable}" "{main_path}"'
-                winreg.SetValueEx(key, "DirectTrans", 0, winreg.REG_SZ, exe_path)
-            else:
-                try:
-                    winreg.DeleteValue(key, "DirectTrans")
-                except FileNotFoundError:
-                    pass
-            winreg.CloseKey(key)
-            self.data['auto_start'] = enabled
-            self.save()
+                    try:
+                        winreg.DeleteValue(key, "DirectTrans")
+                    except FileNotFoundError:
+                        pass
+            with self._lock:
+                self.data['auto_start'] = enabled
+                self.save()
             return True
         except Exception as e:
-            import logging
             logging.warning("Failed to update auto-start registry: %s", e)
             return False
 
     # --- Update preferences ---
     def get_skipped_versions(self) -> list:
-        return self.data.get('skipped_versions', [])
+        with self._lock:
+            return list(self.data.get('skipped_versions', []))
 
     def is_version_skipped(self, version: str) -> bool:
         """True while user chose Skip for this release (remind again after expiry)."""
         import time
 
-        until_map = self.data.get("version_skip_until") or {}
-        until = until_map.get(version, 0)
-        if until and time.time() < until:
-            return True
-        if until and time.time() >= until:
-            until_map.pop(version, None)
-            self.data["version_skip_until"] = until_map
-            self.save()
-        return False
+        with self._lock:
+            until_map = self.data.get("version_skip_until") or {}
+            until = until_map.get(version, 0)
+            if until and time.time() < until:
+                return True
+            if until and time.time() >= until:
+                until_map.pop(version, None)
+                self.data["version_skip_until"] = until_map
+                self.save()
+            return False
 
     def skip_version(self, version: str, days: int = 7):
         import time
 
-        until_map = self.data.setdefault("version_skip_until", {})
-        until_map[version] = time.time() + (days * 86400)
-        self.save()
+        with self._lock:
+            until_map = self.data.setdefault("version_skip_until", {})
+            until_map[version] = time.time() + (days * 86400)
+            self.save()
 
     def get_snooze_until(self) -> float:
-        return self.data.get('snooze_update_until', 0)
+        with self._lock:
+            return self.data.get('snooze_update_until', 0)
 
     def snooze_update(self, days: int = 1):
         import time
-        self.data['snooze_update_until'] = time.time() + (days * 86400)
-        self.save()
+        with self._lock:
+            self.data['snooze_update_until'] = time.time() + (days * 86400)
+            self.save()
 
 
 def is_windows_autostart_launch() -> bool:

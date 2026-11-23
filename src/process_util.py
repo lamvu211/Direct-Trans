@@ -6,30 +6,56 @@ import csv
 import io
 import logging
 import os
+import re
 import time
 
 from subprocess_util import run_hidden
 
+_DIRECTTRANS_EXE_RE = re.compile(
+    r"^directtrans(?:_v\d+(?:\.\d+)*)?\.exe$",
+    re.IGNORECASE,
+)
+
+
+def _system32_exe(name: str) -> str:
+    return os.path.join(
+        os.environ.get("SystemRoot", r"C:\Windows"),
+        "System32",
+        name,
+    )
+
+
+def _is_directtrans_image(image_name: str) -> bool:
+    return bool(_DIRECTTRANS_EXE_RE.match(image_name.strip().strip('"')))
+
 
 def iter_directtrans_pids(exclude_pid: int | None = None) -> list[int]:
-    """PIDs whose image name starts with DirectTrans (case-insensitive)."""
+    """PIDs whose image name is DirectTrans.exe or DirectTrans_vX.Y.Z.exe."""
     try:
         result = run_hidden(
-            ["tasklist", "/FO", "CSV", "/NH"],
+            [_system32_exe("tasklist.exe"), "/FO", "CSV", "/NH"],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=10,
         )
     except Exception as e:
         logging.warning("tasklist failed while enumerating DirectTrans: %s", e)
         return []
 
+    if result.returncode != 0:
+        logging.warning(
+            "tasklist exited with code %s: %s",
+            result.returncode,
+            (result.stderr or "").strip(),
+        )
+        return []
+
     pids: list[int] = []
     for row in csv.reader(io.StringIO(result.stdout or "")):
         if len(row) < 2:
             continue
-        name = row[0].strip().strip('"').lower()
-        if not name.startswith("directtrans"):
+        if not _is_directtrans_image(row[0]):
             continue
         try:
             pid = int(row[1].strip().strip('"'))
@@ -51,15 +77,26 @@ def kill_other_directtrans_processes(
         return False
 
     killed_any = False
+    taskkill_exe = _system32_exe("taskkill.exe")
     for pid in pids:
         try:
-            run_hidden(
-                ["taskkill", "/PID", str(pid), "/F"],
+            res = run_hidden(
+                [taskkill_exe, "/PID", str(pid), "/F"],
                 capture_output=True,
+                text=True,
+                errors="replace",
                 timeout=10,
             )
-            logging.info("Terminated stale DirectTrans process PID %s", pid)
-            killed_any = True
+            if res.returncode == 0:
+                logging.info("Terminated stale DirectTrans process PID %s", pid)
+                killed_any = True
+            else:
+                logging.warning(
+                    "taskkill PID %s exited with code %s: %s",
+                    pid,
+                    res.returncode,
+                    (res.stderr or res.stdout or "").strip(),
+                )
         except Exception as e:
             logging.warning("taskkill PID %s failed: %s", pid, e)
 
