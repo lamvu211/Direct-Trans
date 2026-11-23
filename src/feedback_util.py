@@ -16,7 +16,12 @@ FEEDBACK_RECIPIENT = "lamvu211@gmail.com"
 
 def _resolve_log_dir() -> str:
     if getattr(sys, "frozen", False):
-        return os.path.dirname(sys.executable)
+        local_appdata = (
+            os.environ.get("LOCALAPPDATA")
+            or os.environ.get("APPDATA")
+            or os.path.expanduser("~")
+        )
+        return os.path.join(local_appdata, "DirectTrans", "logs")
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -34,11 +39,15 @@ def _flush_log_handlers():
 
 def _open_outlook_compose(log_path: str, subject: str) -> bool:
     """Return True if Outlook compose was opened."""
-    import pythoncom
-    import win32com.client
-
-    pythoncom.CoInitialize()
+    pythoncom = None
+    com_initialized = False
     try:
+        import pythoncom as _pythoncom
+        import win32com.client
+
+        pythoncom = _pythoncom
+        pythoncom.CoInitialize()
+        com_initialized = True
         outlook = win32com.client.Dispatch("Outlook.Application")
         mail = outlook.CreateItem(0)
         mail.To = FEEDBACK_RECIPIENT
@@ -53,7 +62,11 @@ def _open_outlook_compose(log_path: str, subject: str) -> bool:
         logging.warning("Outlook feedback compose failed: %s", e)
         return False
     finally:
-        pythoncom.CoUninitialize()
+        if com_initialized and pythoncom is not None:
+            try:
+                pythoncom.CoUninitialize()
+            except Exception:
+                pass
 
 
 def _open_mailto_fallback(log_path: str, subject: str):

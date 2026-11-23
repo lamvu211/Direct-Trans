@@ -4,6 +4,7 @@ If a newer version is found, prompts the user and opens the browser to download.
 """
 
 import logging
+import re
 import time
 import threading
 from datetime import datetime, timedelta
@@ -16,15 +17,34 @@ GITHUB_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
 
 def _parse_version(tag: str) -> tuple:
-    """Parse version tag like 'v1.0.9' or '1.0.9' into comparable tuple (1, 0, 9)."""
-    tag = tag.lstrip('vV')
-    parts = []
-    for p in tag.split('.'):
-        try:
-            parts.append(int(p))
-        except ValueError:
-            parts.append(0)
-    return tuple(parts)
+    """Parse version tag like 'v2.0.19' or 'v2.0.19-beta.1' into a comparable tuple.
+
+    Final releases sort higher than pre-releases with the same core version:
+    v2.0.18 < v2.0.19-beta.1 < v2.0.19-beta.2 < v2.0.19.
+    """
+    cleaned = (tag or "").strip().lstrip("vV")
+    # Strip build metadata (+...)
+    cleaned = cleaned.split("+", 1)[0]
+    core_str, _, pre_str = cleaned.partition("-")
+
+    core_parts = []
+    for p in core_str.split("."):
+        m = re.match(r"^(\d+)", p.strip())
+        core_parts.append(int(m.group(1)) if m else 0)
+    core = tuple(core_parts) if core_parts else (0,)
+
+    if not pre_str:
+        return (core, 1, ())
+
+    pre_parts = []
+    for token in re.split(r"[.\-]", pre_str):
+        if not token:
+            continue
+        if token.isdigit():
+            pre_parts.append((0, int(token)))
+        else:
+            pre_parts.append((1, token.lower()))
+    return (core, 0, tuple(pre_parts))
 
 
 def _fetch_latest_version() -> dict | None:
@@ -73,58 +93,68 @@ def _show_update_dialog(_root, config, latest_tag: str, release_name: str):
     show_update_dialog(config, latest_tag, release_name)
 
 
-def _run_update_check(_root, config, force: bool = False, on_finish=None):
-    if not _should_prompt(config, force=force):
+def _dispatch_on_finish(on_finish, status: str, value: str) -> None:
+    if not on_finish:
         return
-
-    release = _fetch_latest_version()
-    if not release:
-        if force and on_finish:
-            try:
-                from ui.qt.dispatch import run_on_main
-                run_on_main(lambda: on_finish("error", "network"))
-            except Exception:
-                pass
-        return
-
-    latest_tag = release['tag']
-    if not latest_tag:
-        if force and on_finish:
-            try:
-                from ui.qt.dispatch import run_on_main
-                run_on_main(lambda: on_finish("error", "invalid_tag"))
-            except Exception:
-                pass
-        return
-
-    current = _parse_version(APP_VERSION)
-    latest = _parse_version(latest_tag)
-
-    if latest <= current:
-        logging.info("App is up to date (current=%s, latest=%s)", APP_VERSION, latest_tag)
-        if force and on_finish:
-            try:
-                from ui.qt.dispatch import run_on_main
-                run_on_main(lambda: on_finish("up_to_date", APP_VERSION))
-            except Exception:
-                pass
-        return
-
-    if config.is_version_skipped(latest_tag) and not force:
-        logging.info("Version %s is skipped until reminder expires", latest_tag)
-        return
-
-    logging.info("New version available: %s (current: %s)", latest_tag, APP_VERSION)
-
-    def _show():
-        _show_update_dialog(_root, config, latest_tag, release.get('name', ''))
-
     try:
         from ui.qt.dispatch import run_on_main
-        run_on_main(_show)
+        run_on_main(lambda: on_finish(status, value))
     except Exception:
-        if _root and hasattr(_root, "after"):
-            _root.after(0, _show)
+        try:
+            on_finish(status, value)
+        except Exception:
+            pass
+
+
+def _run_update_check(_root, config, force: bool = False, on_finish=None):
+    finish_status = "error"
+    finish_value = "unknown"
+    try:
+        if not _should_prompt(config, force=force):
+            finish_status, finish_value = "snoozed", ""
+            return
+
+        release = _fetch_latest_version()
+        if not release:
+            finish_status, finish_value = "error", "network"
+            return
+
+        latest_tag = release['tag']
+        if not latest_tag:
+            finish_status, finish_value = "error", "invalid_tag"
+            return
+
+        current = _parse_version(APP_VERSION)
+        latest = _parse_version(latest_tag)
+
+        if latest <= current:
+            logging.info("App is up to date (current=%s, latest=%s)", APP_VERSION, latest_tag)
+            finish_status, finish_value = "up_to_date", APP_VERSION
+            return
+
+        if config.is_version_skipped(latest_tag) and not force:
+            logging.info("Version %s is skipped until reminder expires", latest_tag)
+            finish_status, finish_value = "skipped", latest_tag
+            return
+
+        logging.info("New version available: %s (current: %s)", latest_tag, APP_VERSION)
+        finish_status, finish_value = "update_available", latest_tag
+
+        def _show():
+            _show_update_dialog(_root, config, latest_tag, release.get('name', ''))
+
+        try:
+            from ui.qt.dispatch import run_on_main
+            run_on_main(_show)
+        except Exception:
+            if _root and hasattr(_root, "after"):
+                _root.after(0, _show)
+    except Exception as e:
+        logging.warning("Unexpected error during update check: %s", e)
+        finish_status, finish_value = "error", str(e)
+    finally:
+        if on_finish is not None:
+            _dispatch_on_finish(on_finish, finish_status, finish_value)
 
 
 def check_for_updates_in_background(_root, config, force: bool = False, on_finish=None):

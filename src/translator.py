@@ -3,6 +3,8 @@ translator.py - Translation backends (Gemini, Groq, NVIDIA NIM, Google Free).
 """
 
 import re
+import threading
+import urllib.parse
 import requests
 import logging
 import urllib3.util
@@ -86,6 +88,15 @@ _REASONING_BLOCK_PATTERNS = (
     ),
     re.compile(r"<thinking>.*?</thinking>", re.IGNORECASE | re.DOTALL),
 )
+
+
+_TEXT_TAG_RE = re.compile(r"<(/?\s*text\b[^>]*)>", re.IGNORECASE)
+
+
+def _wrap_user_text(text: str) -> str:
+    """Wrap user text in <text> tags while escaping embedded <text>/</text> tags."""
+    safe_text = _TEXT_TAG_RE.sub(r"&lt;\1&gt;", text)
+    return f"<text>\n{safe_text}\n</text>"
 
 
 def _strip_text_wrapper_tags(text: str) -> str:
@@ -191,10 +202,13 @@ class TranslationBackend(ABC):
 
 class BaseHTTPTranslator(TranslationBackend):
     def __init__(self):
-        self._session = None
+        self._local = threading.local()
+        self._sessions_lock = threading.Lock()
+        self._sessions: dict[int, requests.Session] = {}
 
     def _get_session(self) -> requests.Session:
-        if self._session is None:
+        session = getattr(self._local, "session", None)
+        if session is None:
             session = requests.Session()
             adapter = HTTPAdapter(
                 pool_connections=4,
@@ -203,19 +217,33 @@ class BaseHTTPTranslator(TranslationBackend):
             )
             session.mount("https://", adapter)
             session.mount("http://", adapter)
-            self._session = session
-        return self._session
+            self._local.session = session
+            with self._sessions_lock:
+                self._sessions[threading.get_ident()] = session
+        return session
 
     def close(self) -> None:
-        if self._session is not None:
+        self._local.session = None
+        with self._sessions_lock:
+            sessions = list(self._sessions.values())
+            self._sessions.clear()
+        for session in sessions:
             try:
-                self._session.close()
+                session.close()
             except Exception:
                 pass
-            self._session = None
 
     def _reset_session(self) -> None:
-        self.close()
+        session = getattr(self._local, "session", None)
+        self._local.session = None
+        with self._sessions_lock:
+            tracked = self._sessions.pop(threading.get_ident(), None)
+        target = session if session is not None else tracked
+        if target is not None:
+            try:
+                target.close()
+            except Exception:
+                pass
 
     @staticmethod
     def _http_timeout(kwargs: dict) -> float:
@@ -329,14 +357,35 @@ def _system_prompt(target_lang_name: str, preserve_excel_layout: bool = False) -
     return prompt
 
 
+_REASONING_EFFORT_MODEL_TOKENS = (
+    "gpt-oss",
+    "qwen3",
+    "qwq",
+    "deepseek-r1",
+    "nemotron-3.5",
+)
+_OPENAI_O_SERIES_RE = re.compile(r"(?:^|/)(?:o1|o3|o4-mini)(?:$|-)", re.IGNORECASE)
+
+
+def _model_supports_reasoning_effort(model: str) -> bool:
+    """Only include reasoning_effort for models known to support it."""
+    name = (model or "").lower().strip()
+    if not name:
+        return False
+    if any(token in name for token in _REASONING_EFFORT_MODEL_TOKENS):
+        return True
+    return bool(_OPENAI_O_SERIES_RE.search(name))
+
+
 class GeminiTranslator(BaseHTTPTranslator):
     def translate(self, text: str, target_lang_name: str, target_lang_code: str, **kwargs) -> str:
         api_key = kwargs.get('api_key', '')
         model = kwargs.get('model', DEFAULT_GEMINI_MODEL)
         if not api_key:
             raise TranslationError("Gemini API key not configured", code="NO_API_KEY")
-        
-        api_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+        encoded_model = urllib.parse.quote(str(model), safe="")
+        api_url = f"https://generativelanguage.googleapis.com/v1beta/models/{encoded_model}:generateContent"
 
         system = _system_prompt(
             target_lang_name, kwargs.get("preserve_excel_layout", False)
@@ -346,7 +395,7 @@ class GeminiTranslator(BaseHTTPTranslator):
                 "parts": [{"text": system}]
             },
             "contents": [{
-                "parts": [{"text": f"<text>\n{text}\n</text>"}]
+                "parts": [{"text": _wrap_user_text(text)}]
             }],
             "generationConfig": _gemini_generation_config(model),
         }
@@ -387,11 +436,12 @@ class GroqTranslator(BaseHTTPTranslator):
             "model": model,
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": f"<text>\n{text}\n</text>"}
+                {"role": "user", "content": _wrap_user_text(text)}
             ],
             "temperature": 0.3,
-            "reasoning_effort": "low",
         }
+        if _model_supports_reasoning_effort(model):
+            payload["reasoning_effort"] = "low"
 
         try:
             data = self._make_request_with_retry(
@@ -425,11 +475,12 @@ class NvidiaTranslator(BaseHTTPTranslator):
             "model": model,
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": f"<text>\n{text}\n</text>"},
+                {"role": "user", "content": _wrap_user_text(text)},
             ],
             "temperature": 0.3,
-            "reasoning_effort": "low",
         }
+        if _model_supports_reasoning_effort(model):
+            payload["reasoning_effort"] = "low"
 
         try:
             data = self._make_request_with_retry(
@@ -451,16 +502,19 @@ class GoogleFreeTranslator(BaseHTTPTranslator):
     CHUNK_SIZE = 3500
 
     def translate(self, text: str, target_lang_name: str, target_lang_code: str, **kwargs) -> str:
+        timeout = self._http_timeout(kwargs)
         # Split into chunks if text is too long
         if len(text) > self.CHUNK_SIZE:
             chunks = self._split_text(text, self.CHUNK_SIZE)
             translated_parts = []
             for chunk in chunks:
-                translated_parts.append(self._translate_chunk(chunk, target_lang_code))
+                translated_parts.append(
+                    self._translate_chunk(chunk, target_lang_code, timeout=timeout)
+                )
             return ''.join(translated_parts)
-        return self._translate_chunk(text, target_lang_code)
+        return self._translate_chunk(text, target_lang_code, timeout=timeout)
 
-    def _translate_chunk(self, text: str, target_lang: str) -> str:
+    def _translate_chunk(self, text: str, target_lang: str, timeout: float = 12.0) -> str:
         headers = {
             "User-Agent": (
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -488,18 +542,23 @@ class GoogleFreeTranslator(BaseHTTPTranslator):
                     headers=post_headers,
                     form_data=form_data,
                     method="post",
+                    timeout=timeout,
                 )
-                if data and data[0]:
-                    return ''.join(part[0] for part in data[0] if part and part[0])
-                last_error = TranslationError("Empty Google Translate response")
+                if isinstance(data, list) and data and isinstance(data[0], list) and data[0]:
+                    return ''.join(
+                        part[0]
+                        for part in data[0]
+                        if isinstance(part, (list, tuple)) and part and part[0]
+                    )
+                last_error = TranslationError("Empty Google Translate response", code="PARSE")
             except TranslationError as e:
                 last_error = e
                 logging.warning("Google Free client '%s' failed: %s", client, e)
                 if getattr(e, "code", None) in _NON_RETRIABLE_CODES:
                     raise
                 continue
-            except (ValueError, TypeError, IndexError) as e:
-                last_error = TranslationError(f"Google Translate parse error: {e}")
+            except (KeyError, ValueError, TypeError, IndexError) as e:
+                last_error = TranslationError(f"Google Translate parse error: {e}", code="PARSE")
                 continue
 
         raise last_error or TranslationError("Google Translate failed for all clients")

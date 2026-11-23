@@ -42,14 +42,31 @@ ERROR_CODE_I18N_KEY: dict[str, str] = {
     "GENERIC": "trans_err_generic",
 }
 
-_HTTP_STATUS_RE = re.compile(r"\b(?:status\s*code\s*|=)?\s*(\d{3})\b", re.IGNORECASE)
+_HTTP_STATUS_RE = re.compile(
+    r"(?:"
+    r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:\s*code)?|api\s+error)\s*[:=(]?\s*"
+    r"|\b(?=[45]\d{2}\s+(?:client|server)\s+error\b)"
+    r")([45]\d{2})(?![0-9])",
+    re.IGNORECASE,
+)
+
+
+def _extract_http_status(message: str) -> int | None:
+    m = _HTTP_STATUS_RE.search(message)
+    if not m:
+        return None
+    status = int(m.group(1))
+    if 400 <= status <= 599:
+        return status
+    return None
 
 
 def infer_error_code(exc: BaseException) -> str:
     code = getattr(exc, "code", None)
     if isinstance(code, str) and code:
         return code
-    text = str(exc).lower()
+    raw = str(exc)
+    text = raw.lower()
     if "timeout" in text or "timed out" in text:
         return "TIMEOUT"
     if "network error" in text or "connection" in text:
@@ -60,19 +77,8 @@ def infer_error_code(exc: BaseException) -> str:
         return "BLOCKED"
     if "unexpected" in text and "response" in text:
         return "PARSE"
-    if "429" in text:
-        return "HTTP_429"
-    if "403" in text:
-        return "HTTP_403"
-    if "401" in text:
-        return "HTTP_401"
-    if "503" in text:
-        return "HTTP_503"
-    if "500" in text or "502" in text or "504" in text:
-        return "HTTP_500"
-    m = _HTTP_STATUS_RE.search(str(exc))
-    if m:
-        status = int(m.group(1))
+    status = _extract_http_status(raw)
+    if status is not None:
         if status == 400:
             return "HTTP_400"
         if status == 401:
@@ -81,7 +87,7 @@ def infer_error_code(exc: BaseException) -> str:
             return "HTTP_403"
         if status == 429:
             return "HTTP_429"
-        if status == 500:
+        if status in (500, 502, 504):
             return "HTTP_500"
         if status == 503:
             return "HTTP_503"
@@ -97,9 +103,9 @@ def user_message_for_translation_error(exc: BaseException, ui_lang: str) -> str:
     template = msgs.get(key) or TRANSLATIONS["en"].get(key, ERROR_CODE_I18N_KEY["GENERIC"])
     status = None
     if code == "HTTP_OTHER":
-        m = _HTTP_STATUS_RE.search(str(exc))
-        if m:
-            status = m.group(1)
+        extracted = _extract_http_status(str(exc))
+        if extracted is not None:
+            status = str(extracted)
     if status and "{status}" in template:
         return template.format(status=status)
     if "{status}" in template:
