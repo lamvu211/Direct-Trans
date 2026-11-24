@@ -100,9 +100,48 @@ class TestWordRtfOfficeBugs(unittest.TestCase):
         self.assertNotIn("\x00", out)
         self.assertTrue(out.rstrip().endswith("}"))
 
+
+    def test_delimiter_false_when_control_already_has_trailing_space(self):
+        self.assertFalse(
+            RTFManipulator._rtf_needs_control_text_delimiter(r"\f1 ", " tài liệu")
+        )
+
+    def test_b0_to_translated_phrase_with_spaces(self):
+        rtf = (
+            r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}"
+            r"\f0\b 12345678\b0\u36039?\u26009?}"
+        )
+        original = _rtf_body_visible_text(rtf)
+        translated = "chuẩn bị tài liệu"
+        out = RTFManipulator._do_rtf_replace(
+            rtf, translated, "Arial", original_text=original
+        )
+        self.assertEqual(_rtf_body_visible_text(out), translated)
+
+    def test_ulnone_to_bold_docs_not_fused(self):
+        rtf = (
+            r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}"
+            r"\f0\ul bold\ulnone\u36039?\u26009?}"
+        )
+        original = _rtf_body_visible_text(rtf)
+        out = RTFManipulator._do_rtf_replace(
+            rtf, "bold docs", "Arial", original_text=original
+        )
+        self.assertEqual(_rtf_body_visible_text(out), "bold docs")
+
+    def test_f0_with_trailing_space_no_extra_leading_space(self):
+        rtf = r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\pard\f0 chào\par}"
+        original = _rtf_body_visible_text(rtf)
+        out = RTFManipulator._do_rtf_replace(
+            rtf, "xin chào", "Arial", original_text=original
+        )
+        visible = _rtf_body_visible_text(out)
+        self.assertEqual(visible, "xin chào")
+        self.assertFalse(visible.startswith(" "))
+
     def test_rtf_needs_delimiter_for_leading_space_after_font(self):
         self.assertTrue(
-            RTFManipulator._rtf_needs_control_text_delimiter(r"\f1", " tài liệu")
+            RTFManipulator._rtf_needs_control_text_delimiter(r"\b0", " tài liệu")
         )
 
     def test_translated_leading_space_after_font_control(self):

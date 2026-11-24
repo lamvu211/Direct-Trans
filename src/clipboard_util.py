@@ -845,13 +845,12 @@ class RTFManipulator:
 
 
     @staticmethod
-    def _rtf_needs_control_text_delimiter(prev_fragment: str, chunk: str) -> bool:
-        if not chunk or chunk[0] != " ":
+    def _rtf_needs_control_text_delimiter(prev_fragment: str, escaped_text: str) -> bool:
+        if not prev_fragment or not escaped_text:
             return False
-        prev = (prev_fragment or "").rstrip()
-        if not prev or prev[-1] in " \t\n\r":
+        if escaped_text[0] in ("\\", "{", "}"):
             return False
-        return re.search(r"\\f\d+$", prev) is not None
+        return re.search(r"\\[a-zA-Z]+-?\d*$", prev_fragment) is not None
 
     @staticmethod
     def _do_rtf_replace(rtf_str: str, new_text: str, new_font: str,
@@ -1030,16 +1029,29 @@ class RTFManipulator:
                             new_p_tokens.append(('control', f'\\f{new_font_idx} '))
                             font_applied_in_para = True
                         chunk = span_to_chunk.get(t_idx, "")
-                        new_p_tokens.append(
-                            (
-                                'text',
-                                RTFManipulator._escape_rtf_text(
-                                    chunk, uc_fallback=active_uc
-                                ),
+                        if (
+                            new_p_tokens
+                            and new_p_tokens[-1][0] == 'control'
+                            and RTFManipulator._rtf_needs_control_text_delimiter(
+                                new_p_tokens[-1][1], chunk
                             )
+                        ):
+                            chunk = " " + chunk
+                        escaped = RTFManipulator._escape_rtf_text(
+                            chunk, uc_fallback=active_uc
                         )
+                        new_p_tokens.append(("text", escaped))
                     elif t_type == 'text':
-                        new_p_tokens.append((t_type, t_val))
+                        text_val = t_val
+                        if (
+                            new_p_tokens
+                            and new_p_tokens[-1][0] == 'control'
+                            and RTFManipulator._rtf_needs_control_text_delimiter(
+                                new_p_tokens[-1][1], text_val
+                            )
+                        ):
+                            text_val = " " + text_val
+                        new_p_tokens.append((t_type, text_val))
                     elif t_type == 'control':
                         stripped = t_val.strip()
                         if re.match(r'\\f\d+', stripped) and not in_skip:
