@@ -76,9 +76,11 @@ class TestP0HotkeyManager(unittest.TestCase):
                 "mode": MODE_POPUP,
             },
         ]
-        hm = HotkeyManager(cfg, lambda _hk: None)
         registered = {}
-        with patch("hotkey_manager.user32.RegisterHotKey", return_value=1):
+        with patch.object(HotkeyManager, "_start_thread"), patch(
+            "hotkey_manager.user32.RegisterHotKey", return_value=1
+        ):
+            hm = HotkeyManager(cfg, lambda _hk: None)
             hm._do_register_all(registered)
         self.assertEqual(len(registered), 1)
         self.assertIn(2, registered)
