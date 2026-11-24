@@ -459,6 +459,11 @@ class ClipboardUtil:
             selection_state = dict(selection_state)
             selection_state["fg_process"] = fg_process
             selection_state["original_char_count"] = len(selected_text)
+        elif fg_process:
+            selection_state = {
+                "fg_process": fg_process,
+                "original_char_count": len(selected_text),
+            }
 
         logging.info(
             "Clipboard read. Got text length: %s, RTF present: %s, excel_like: %s, "
@@ -502,6 +507,10 @@ class ClipboardUtil:
 
         write_dict = {}
         fg_process = (selection_state or {}).get("fg_process")
+        if not fg_process and target_hwnd:
+            from selection_util import hwnd_process_basename
+
+            fg_process = hwnd_process_basename(target_hwnd)
         use_unicode_only = ClipboardUtil.should_prefer_unicode_paste(
             clipboard_hints,
             original_text,
@@ -1040,6 +1049,7 @@ class RTFManipulator:
     def _default_uc_fallback(rtf_header: str) -> int:
         """Top-level \\ucN in the full header; ignore \\uc inside nested groups."""
         depth = 0
+        last_uc = 1
         i = 0
         n = len(rtf_header)
         while i < n:
@@ -1056,9 +1066,12 @@ class RTFManipulator:
                 m = re.match(r"\\uc(-?\d+)\s?", rtf_header[i:])
                 if m:
                     try:
-                        return max(0, int(m.group(1)))
+                        last_uc = max(0, int(m.group(1)))
                     except ValueError:
-                        return 1
+                        last_uc = 1
+                    word_len = len(m.group(0))
+                    i += word_len
+                    continue
                 word = re.match(r"\\[a-zA-Z]+-?\d*\s?", rtf_header[i:])
                 if word:
                     i += len(word.group(0))
@@ -1066,7 +1079,7 @@ class RTFManipulator:
                 i += 2
                 continue
             i += 1
-        return 1
+        return last_uc
 
     @staticmethod
     def _ansicpg_encoding(rtf_body: str) -> str:

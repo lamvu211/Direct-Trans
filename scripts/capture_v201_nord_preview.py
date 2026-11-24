@@ -75,29 +75,31 @@ def main() -> int:
     _cfg_path = os.path.join(_tmp.name, "config.json")
     _patch = patch("config.Config._resolve_config_path", return_value=_cfg_path)
     _patch.start()
-    app = QApplication.instance() or QApplication([])
-    apply_premium_app(app)
-    from ui.qt.dispatch import set_qt_application
+    try:
+        app = QApplication.instance() or QApplication([])
+        apply_premium_app(app)
+        from ui.qt.dispatch import set_qt_application
 
-    set_qt_application(app)
+        set_qt_application(app)
 
-    config = Config()
-    config.data["ui_language"] = "vi"
+        config = Config()
+        config.data["ui_language"] = "vi"
 
-    saved: list[str] = []
+        saved: list[str] = []
 
-    config.set_ui_theme(BASELINE_THEME)
-    saved.extend(_capture_suite(config, app, "current_v201"))
+        config.set_ui_theme(BASELINE_THEME)
+        saved.extend(_capture_suite(config, app, "current_v201"))
 
-    config.set_ui_theme(PREVIEW_THEME)
-    saved.extend(_capture_suite(config, app, "nord_snow"))
+        config.set_ui_theme(PREVIEW_THEME)
+        saved.extend(_capture_suite(config, app, "nord_snow"))
 
-    print("Saved preview screenshots:")
-    for p in saved:
-        print(" ", p)
-    _patch.stop()
-    _tmp.cleanup()
-    return 0
+        print("Saved preview screenshots:")
+        for p in saved:
+            print(" ", p)
+        return 0
+    finally:
+        _patch.stop()
+        _tmp.cleanup()
 
 
 if __name__ == "__main__":
