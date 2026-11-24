@@ -48,7 +48,9 @@ class ClipboardUtil:
         from selection_util import _foreground_focus_hwnd
         import win32gui
         focus_hwnd = _foreground_focus_hwnd()
-        if focus_hwnd and win32gui.IsWindow(focus_hwnd):
+        from selection_util import is_em_edit_hwnd
+
+        if focus_hwnd and win32gui.IsWindow(focus_hwnd) and is_em_edit_hwnd(focus_hwnd):
             from selection_util import _send_message_timeout
 
             user32 = ctypes.windll.user32
@@ -365,6 +367,7 @@ class ClipboardUtil:
         original_text: str | None,
         clipboard_hints: dict | None,
         use_unicode_only: bool,
+        fg_process: str | None = None,
     ) -> str:
         hints = clipboard_hints or {}
         if hints.get("excel"):
@@ -372,6 +375,9 @@ class ClipboardUtil:
                 translated_text, original_text
             )
         if use_unicode_only:
+            if (fg_process or "").lower() == "powerpnt.exe":
+                norm = translated_text.replace("\r\n", "\n").replace("\r", "\n")
+                return norm.replace("\n", "\r\n")
             return translated_text.replace("\r\n", "\n")
         return translated_text.replace("\n", "\r\n").replace("\r\r\n", "\r\n")
 
@@ -539,6 +545,7 @@ class ClipboardUtil:
             original_text,
             clipboard_hints,
             use_unicode_only,
+            fg_process=fg_process,
         )
         write_dict[win32con.CF_UNICODETEXT] = formatted_text
         ClipboardUtil._write_clipboard(write_dict)
@@ -615,6 +622,8 @@ class ClipboardUtil:
                     break
                 if ClipboardUtil._excel_hint_from_format_id(fmt):
                     excel = True
+                if fmt not in ClipboardUtil._SAFE_FORMATS and fmt != CF_RTF:
+                    continue
                 try:
                     data = win32clipboard.GetClipboardData(fmt)
                     if ClipboardUtil._is_safe_clipboard_format(fmt, data):
@@ -798,7 +807,7 @@ class RTFManipulator:
         new_font = FontMapper.get_font(target_lang)
         if original_text:
             new_text = ClipboardUtil.align_translated_line_structure(original_text, new_text)
-        rtf_str = original_rtf.decode("latin-1", errors="replace")
+        rtf_str = original_rtf.decode("latin-1", errors="replace").replace("\x00", "")
         try:
             result = RTFManipulator._do_rtf_replace(
                 rtf_str, new_text, new_font, original_text=original_text
@@ -834,12 +843,23 @@ class RTFManipulator:
         new_font = FontMapper.get_font(target_lang)
         return RTFManipulator._create_simple_rtf(new_text, new_font).encode('latin-1', errors='replace')
 
+
+    @staticmethod
+    def _rtf_needs_control_text_delimiter(prev_fragment: str, chunk: str) -> bool:
+        if not chunk or chunk[0] != " ":
+            return False
+        prev = (prev_fragment or "").rstrip()
+        if not prev or prev[-1] in " \t\n\r":
+            return False
+        return re.search(r"\\f\d+$", prev) is not None
+
     @staticmethod
     def _do_rtf_replace(rtf_str: str, new_text: str, new_font: str,
                          original_text: str | None = None) -> str:
         """
         Replace text content in RTF while preserving control words and paragraph structure.
         """
+        rtf_str = rtf_str.replace("\x00", "")
         # Find the start of the font table
         fonttbl_start = rtf_str.find(r'{\fonttbl')
         if fonttbl_start == -1:
@@ -890,7 +910,10 @@ class RTFManipulator:
         skip_depth = -1
         uc_stack = [uc_fallback]
 
+        root_closed = False
         for token_type, token_value in tokens:
+            if root_closed:
+                break
             if token_type == 'control':
                 if token_value == '{':
                     group_depth += 1
@@ -899,6 +922,8 @@ class RTFManipulator:
                     if skip_depth != -1 and group_depth <= skip_depth:
                         skip_depth = -1
                     group_depth -= 1
+                    if group_depth < 0:
+                        root_closed = True
                     if len(uc_stack) > 1:
                         uc_stack.pop()
                 else:
@@ -1004,7 +1029,7 @@ class RTFManipulator:
                         if not font_applied_in_para:
                             new_p_tokens.append(('control', f'\\f{new_font_idx} '))
                             font_applied_in_para = True
-                        chunk = span_to_chunk.get(t_idx, '')
+                        chunk = span_to_chunk.get(t_idx, "")
                         new_p_tokens.append(
                             (
                                 'text',
@@ -1043,7 +1068,7 @@ class RTFManipulator:
     def _is_rtf_paragraph_break(control: str) -> bool:
         """True for \\par / \\line but not \\pard, \\pararsidN, etc."""
         val = control.strip().lower()
-        return re.match(r'\\(?:par|line)(?![a-z])', val) is not None
+        return re.match(r'\\(?:par|line|cell|nestcell)(?![a-z])', val) is not None
 
     @staticmethod
     def _default_uc_fallback(rtf_header: str) -> int:
@@ -1138,6 +1163,9 @@ class RTFManipulator:
 
         while i < length:
             ch = rtf_body[i]
+            if ch == "\x00":
+                i += 1
+                continue
 
             if ch == '{':
                 tokens.append(('control', '{'))

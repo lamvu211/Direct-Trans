@@ -1,0 +1,153 @@
+"""Office clipboard, Word RTF, and PowerPoint paste regressions."""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+from unittest.mock import patch
+
+import win32con
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
+
+from clipboard_util import ClipboardUtil, RTFManipulator
+
+
+def _rtf_body_visible_text(rtf_str: str) -> str:
+    fonttbl_start = rtf_str.find(r"{\fonttbl")
+    if fonttbl_start == -1:
+        return ""
+    brace_count = 0
+    fonttbl_end = -1
+    for i in range(fonttbl_start, len(rtf_str)):
+        if rtf_str[i] == "{":
+            brace_count += 1
+        elif rtf_str[i] == "}":
+            brace_count -= 1
+            if brace_count == 0:
+                fonttbl_end = i + 1
+                break
+    header_prefix = rtf_str[:fonttbl_start]
+    body = rtf_str[fonttbl_end:]
+    uc = RTFManipulator._default_uc_fallback(header_prefix)
+    enc = RTFManipulator._ansicpg_encoding(rtf_str)
+    tokens = RTFManipulator._tokenize_rtf(body, hex_encoding=enc, initial_uc=uc)
+    return "".join(v for t, v in tokens if t == "text")
+
+
+class TestReadClipboardSafeFormats(unittest.TestCase):
+    @patch("win32clipboard.CloseClipboard")
+    @patch("win32clipboard.OpenClipboard")
+    @patch("win32clipboard.GetClipboardData")
+    @patch("win32clipboard.GetClipboardFormatName", return_value="")
+    @patch("win32clipboard.EnumClipboardFormats")
+    def test_no_get_clipboard_data_on_unsafe_formats(
+        self, enum_fmt, _name, get_data, _open, _close
+    ):
+        cf_enhmeta = 14
+        cf_metafilepict = 3
+        ole_fmt = 49999
+        formats = [win32con.CF_UNICODETEXT, cf_enhmeta, cf_metafilepict, ole_fmt]
+
+        def enum_side_effect(prev: int) -> int:
+            if prev == 0:
+                return formats[0]
+            try:
+                idx = formats.index(prev)
+                return formats[idx + 1] if idx + 1 < len(formats) else 0
+            except ValueError:
+                return 0
+
+        enum_fmt.side_effect = enum_side_effect
+        get_data.return_value = "safe"
+
+        data, _hints = ClipboardUtil._read_clipboard()
+        self.assertIn(win32con.CF_UNICODETEXT, data)
+        get_data.assert_called_once_with(win32con.CF_UNICODETEXT)
+
+
+class TestWmCopyOnlyEmEdit(unittest.TestCase):
+    @patch("input_util.send_ctrl_c_sendinput")
+    @patch("selection_util.is_wechat_foreground", return_value=False)
+    @patch("input_util.release_modifier_keys")
+    @patch("selection_util.is_em_edit_hwnd", return_value=False)
+    @patch("selection_util._foreground_focus_hwnd", return_value=0x1000)
+    def test_skips_wm_copy_for_word_excel_ppt(
+        self, _fg, _em, _rel, _wc, sendinput
+    ):
+        with patch("selection_util._send_message_timeout") as wm_copy:
+            ClipboardUtil._copy_selection_to_clipboard()
+        wm_copy.assert_not_called()
+        sendinput.assert_called_once()
+
+
+class TestWordRtfOfficeBugs(unittest.TestCase):
+    def test_trailing_nul_stays_inside_root_group(self):
+        original = "a" * 80
+        translated = "b" * 103
+        rtf_str = (
+            r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}"
+            + r"\pard\f0 "
+            + original
+            + r"\par}"
+            + "\x00\x00"
+        )
+        out = RTFManipulator._do_rtf_replace(
+            rtf_str, translated, "Arial", original_text=original
+        )
+        self.assertEqual(translated, _rtf_body_visible_text(out).strip())
+        self.assertNotIn("\x00", out)
+        self.assertTrue(out.rstrip().endswith("}"))
+
+    def test_rtf_needs_delimiter_for_leading_space_after_font(self):
+        self.assertTrue(
+            RTFManipulator._rtf_needs_control_text_delimiter(r"\f1", " tài liệu")
+        )
+
+    def test_translated_leading_space_after_font_control(self):
+        rtf = r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\pard\f0 Body\par}"
+        out = RTFManipulator._do_rtf_replace(
+            rtf, " lead", "Arial", original_text="Body"
+        )
+        visible = _rtf_body_visible_text(out)
+        self.assertIn("lead", visible)
+        self.assertIn(" ", out.split("lead")[0][-3:])
+
+    def test_single_table_cell_replaces_one_paragraph(self):
+        rtf = r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\pard\f0 Cell1\cell}"
+        out = RTFManipulator.replace_text_preserve_format(
+            rtf.encode("latin-1"), "C1", "en", original_text="Cell1"
+        ).decode("latin-1", errors="replace")
+        self.assertEqual(_rtf_body_visible_text(out).strip(), "C1")
+
+    def test_multi_table_cells_map_two_lines(self):
+        rtf = r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\pard\f0 A\cell B\cell\par}"
+        out = RTFManipulator._do_rtf_replace(
+            rtf, "A1\nB1", "Arial", original_text="A\nB"
+        )
+        visible = _rtf_body_visible_text(out)
+        self.assertIn("A1", visible)
+        self.assertIn("B1", visible)
+
+
+class TestPowerPointCrlfPaste(unittest.TestCase):
+    def test_ppt_unicode_multiline_uses_crlf(self):
+        out = ClipboardUtil._format_clipboard_paste_text(
+            "line1\nline2",
+            "l1\nl2",
+            {"excel": False},
+            True,
+            fg_process="POWERPNT.EXE",
+        )
+        self.assertEqual(out, "line1\r\nline2")
+
+    def test_excel_unicode_multiline_stays_lf(self):
+        out = ClipboardUtil._format_clipboard_paste_text(
+            "one\ntwo", "one\ntwo", {"excel": True}, True, fg_process="excel.exe"
+        )
+        self.assertEqual(out, "one\ntwo")
+
+
+if __name__ == "__main__":
+    unittest.main()
