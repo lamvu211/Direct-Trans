@@ -370,6 +370,8 @@ class DirectTransApp:
         elif self.config.needs_setup():
             logging.info("Opening settings window on startup (first run or missing API key).")
             self._schedule_ms(1000, self._show_settings)
+        else:
+            self._dismiss_startup_splash()
 
         self._schedule_ms(5000, lambda: check_for_updates_in_background(None, self.config))
         schedule_daily_update_check(self._schedule_ms, self.config, hour=9, minute=0)
@@ -475,6 +477,7 @@ class DirectTransApp:
             p.set_provider_change_callback(
                 lambda popup, key: self._on_popup_provider_changed(popup, key)
             )
+            p.set_clipboard_lock(self._clipboard_lock)
             p.show(
                 translated_text=translated,
                 target_lang=target_lang_name,
@@ -700,6 +703,7 @@ class DirectTransApp:
                         p.set_provider_change_callback(
                             lambda popup, key: self._on_popup_provider_changed(popup, key)
                         )
+                        p.set_clipboard_lock(self._clipboard_lock)
                         p.show(
                             translated_text=translated,
                             target_lang=target_lang_name,

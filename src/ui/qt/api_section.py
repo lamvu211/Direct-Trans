@@ -496,8 +496,6 @@ class ApiSection(QWidget):
         def _finish_ui(message: str, kind: str | None) -> None:
             if run_id != self._test_generation:
                 return
-            if provider != self._active_provider():
-                return
             if not self._is_alive():
                 return
             try:
@@ -507,7 +505,8 @@ class ApiSection(QWidget):
                 for b in (btn_fetch, btn_save, btn_test):
                     if shiboken6.isValid(b):
                         b.setEnabled(True)
-                self._sync_toolbar_status_from(status)
+                if provider == self._active_provider():
+                    self._sync_toolbar_status_from(status)
             except Exception:
                 logging.exception("ApiSection API test UI update failed")
 

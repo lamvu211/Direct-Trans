@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import copy
+import os
+import tempfile
+from unittest.mock import patch
 
 from config import Config
 from constants import MODE_POPUP, PROVIDER_GEMINI, PROVIDER_GROQ, PROVIDER_NVIDIA
@@ -10,7 +13,10 @@ from constants import MODE_POPUP, PROVIDER_GEMINI, PROVIDER_GROQ, PROVIDER_NVIDI
 
 def make_public_screenshot_config() -> Config:
     """Fresh DEFAULT_CONFIG overlay — safe to commit resulting PNGs after visual review."""
-    config = Config()
+    with tempfile.TemporaryDirectory() as td:
+        cfg_path = os.path.join(td, "config.json")
+        with patch("config.Config._resolve_config_path", return_value=cfg_path):
+            config = Config()
     config.data = copy.deepcopy(Config.DEFAULT_CONFIG)
     config.data["ui_language"] = "en"
     config.data["translation_provider"] = PROVIDER_GEMINI

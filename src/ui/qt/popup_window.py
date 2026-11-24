@@ -341,11 +341,7 @@ def resolve_popup_show_targets(
         oh = _hwnd_int(original_hwnd)
         for pop in open_popups:
             pw = _popup_window_hwnd(pop)
-            if pw and (oh == pw or oh == _root_hwnd(pw)):
-                inherited_source = pop._source_root_hwnd
-                from_popup = True
-                break
-            if pop.original_hwnd and oh == _hwnd_int(pop.original_hwnd):
+            if pw and (oh == pw or _root_hwnd(oh) == pw):
                 inherited_source = pop._source_root_hwnd
                 from_popup = True
                 break

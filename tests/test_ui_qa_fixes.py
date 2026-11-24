@@ -2,7 +2,9 @@
 
 import os
 import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -28,19 +30,21 @@ class TestUiQaFixes(unittest.TestCase):
         apply_premium_app(cls.app)
 
     def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._cfg_path = os.path.join(self._tmp.name, "config.json")
+        self._cfg_patcher = patch("config.Config._resolve_config_path", return_value=self._cfg_path)
+        self._cfg_patcher.start()
         self.config = Config()
-        self.config.data['popup_styles'] = {}
-        self.config.data.pop('popup_window_size', None)
+        self.config.data["popup_styles"] = {}
+        self.config.data.pop("popup_window_size", None)
         if not self.config.get_hotkeys():
-            self.config.data['hotkeys'] = list(self.config.DEFAULT_CONFIG['hotkeys'])
+            self.config.data["hotkeys"] = list(self.config.DEFAULT_CONFIG["hotkeys"])
 
     def tearDown(self):
-        if hasattr(self, 'config') and self.config:
-            self.config.data.pop('popup_window_size', None)
-            try:
-                self.config.save()
-            except Exception:
-                pass
+        if hasattr(self, "config") and self.config:
+            self.config.data.pop("popup_window_size", None)
+        self._cfg_patcher.stop()
+        self._tmp.cleanup()
 
     def test_issue_01_popup_textedit_dark_theme(self):
         """ISSUE-01: QTextEdit in popup is themed, not raw white in dark themes."""

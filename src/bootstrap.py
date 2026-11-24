@@ -13,10 +13,13 @@ if getattr(sys, "frozen", False):
     from ui.dpi_util import enable_process_dpi_awareness
 
     enable_process_dpi_awareness()
-    from win32_startup_splash import Win32StartupSplash
+    from constants import WINDOWS_AUTOSTART_ARG
 
-    _win32_splash = Win32StartupSplash()
-    _win32_splash.start()
+    if WINDOWS_AUTOSTART_ARG not in sys.argv:
+        from win32_startup_splash import Win32StartupSplash
+
+        _win32_splash = Win32StartupSplash()
+        _win32_splash.start()
 
 from main import run_app
 

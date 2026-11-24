@@ -9,7 +9,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE = ROOT / "dist" / "DirectTrans_v2.0.18.exe"
+sys.path.insert(0, str(ROOT / "src"))
+from constants import APP_VERSION
+
+EXE = ROOT / "dist" / f"DirectTrans_v{APP_VERSION}.exe"
 
 
 def main() -> int:

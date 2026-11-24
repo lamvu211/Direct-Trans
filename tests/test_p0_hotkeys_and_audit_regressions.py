@@ -86,6 +86,8 @@ class TestP0HotkeyManager(unittest.TestCase):
 
 class TestProfileIsolation(unittest.TestCase):
     def test_pytest_appdata_points_at_tmp(self):
+        if "PYTEST_CURRENT_TEST" not in os.environ:
+            self.skipTest("pytest autouse APPDATA isolation")
         appdata = os.environ.get("APPDATA", "")
         self.assertIn("user_profile", appdata.replace("\\", "/"))
 

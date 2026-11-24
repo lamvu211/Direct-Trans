@@ -489,7 +489,7 @@ class ClipboardUtil:
             prepare_text_selection_for_paste,
         )
 
-        if original_text and align_lines:
+        if original_text and align_lines and not (clipboard_hints or {}).get("excel"):
             translated_text = ClipboardUtil.align_translated_line_structure(
                 original_text, translated_text
             )
@@ -982,7 +982,6 @@ class RTFManipulator:
         return re.match(r'\\(?:par|line)(?![a-z])', val) is not None
 
     @staticmethod
-    @staticmethod
     def _default_uc_fallback(rtf_header: str) -> int:
         match = re.search(r'\\uc(-?\d+)', rtf_header[:2048])
         if not match:
@@ -992,6 +991,7 @@ class RTFManipulator:
         except ValueError:
             return 1
 
+    @staticmethod
     def _ansicpg_encoding(rtf_body: str) -> str:
         match = re.search(r'\\ansicpg(\d+)', rtf_body[:2048])
         cp = int(match.group(1)) if match else 1252
@@ -1148,19 +1148,25 @@ class RTFManipulator:
                 result.append('\\tab ')
             elif ord(ch) > 127:
                 code = ord(ch)
+                repl = ('?' * uc_fallback) if uc_fallback > 0 else ''
+                if uc_fallback > 1:
+                    result.append(f'\\uc{uc_fallback} ')
                 if code > 0xFFFF:
                     code -= 0x10000
                     high = 0xD800 + ((code >> 10) & 0x3FF)
                     low = 0xDC00 + (code & 0x3FF)
                     for surrogate in (high, low):
                         signed = surrogate if surrogate <= 32767 else surrogate - 65536
-                        result.append(f'\\u{signed}?')
+                        if uc_fallback == 0:
+                            result.append(f'\\u{signed} ')
+                        else:
+                            result.append(f'\\u{signed}{repl}')
                 else:
                     signed = code if code <= 32767 else code - 65536
-                    repl = '?' * max(1, uc_fallback)
-                    if uc_fallback != 1:
-                        result.append(f'\\uc{uc_fallback} ')
-                    result.append(f'\\u{signed}{repl}')
+                    if uc_fallback == 0:
+                        result.append(f'\\u{signed} ')
+                    else:
+                        result.append(f'\\u{signed}{repl}')
             else:
                 result.append(ch)
         return ''.join(result)
