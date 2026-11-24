@@ -183,11 +183,14 @@ class ClipboardUtil:
         original_text: str | None,
         translated_text: str,
         original_rtf: bytes | None = None,
+        fg_process: str | None = None,
     ) -> bool:
         """
         Excel (and similar) mishandles RTF: each \\par becomes a new row, and \\uN
         escapes often render as '?'. Paste plain Unicode for in-cell / spreadsheet content.
         """
+        if (fg_process or "").lower() == "powerpnt.exe":
+            return True
         hints = clipboard_hints or {}
         if hints.get("excel"):
             return True
@@ -498,17 +501,25 @@ class ClipboardUtil:
         backup_dict, _ = ClipboardUtil._read_clipboard()
 
         write_dict = {}
+        fg_process = (selection_state or {}).get("fg_process")
         use_unicode_only = ClipboardUtil.should_prefer_unicode_paste(
             clipboard_hints,
             original_text,
             translated_text,
             original_rtf=original_rtf,
+            fg_process=fg_process,
         )
         if original_rtf and not use_unicode_only:
-            new_rtf = RTFManipulator.replace_text_preserve_format(
+            new_rtf = RTFManipulator.try_replace_text_preserve_format(
                 original_rtf, translated_text, target_lang, original_text=original_text
             )
-            write_dict[CF_RTF] = new_rtf
+            if new_rtf is not None:
+                write_dict[CF_RTF] = new_rtf
+            else:
+                logging.info(
+                    "Replace paste: RTF preserve failed; using Unicode text only."
+                )
+                use_unicode_only = True
         elif use_unicode_only:
             logging.info(
                 "Replace paste: using Unicode text only (spreadsheet / in-cell multiline)."
@@ -768,6 +779,26 @@ class RTFManipulator:
         return {text_paragraphs[i][0]: aligned[i] for i in range(n_para)}
 
     @staticmethod
+    def try_replace_text_preserve_format(
+        original_rtf: bytes,
+        new_text: str,
+        target_lang: str,
+        original_text: str | None = None,
+    ) -> bytes | None:
+        from font_mapper import FontMapper
+        new_font = FontMapper.get_font(target_lang)
+        if original_text:
+            new_text = ClipboardUtil.align_translated_line_structure(original_text, new_text)
+        rtf_str = original_rtf.decode("latin-1", errors="replace")
+        try:
+            result = RTFManipulator._do_rtf_replace(
+                rtf_str, new_text, new_font, original_text=original_text
+            )
+            return result.encode("latin-1", errors="replace")
+        except (ValueError, Exception):
+            return None
+
+    @staticmethod
     def replace_text_preserve_format(original_rtf: bytes, new_text: str,
                                      target_lang: str,
                                      original_text: str | None = None) -> bytes:
@@ -785,16 +816,14 @@ class RTFManipulator:
                 original_text, new_text
             )
 
-        try:
-            result = RTFManipulator._do_rtf_replace(
-                rtf_str, new_text, new_font, original_text=original_text
-            )
-            return result.encode('latin-1', errors='replace')
-        except ValueError:
-            return RTFManipulator._create_simple_rtf(new_text, new_font).encode('latin-1', errors='replace')
-        except Exception:
-            # Fallback: create simple RTF with the new font
-            return RTFManipulator._create_simple_rtf(new_text, new_font).encode('latin-1', errors='replace')
+        out = RTFManipulator.try_replace_text_preserve_format(
+            original_rtf, new_text, target_lang, original_text=original_text
+        )
+        if out is not None:
+            return out
+        from font_mapper import FontMapper
+        new_font = FontMapper.get_font(target_lang)
+        return RTFManipulator._create_simple_rtf(new_text, new_font).encode('latin-1', errors='replace')
 
     @staticmethod
     def _do_rtf_replace(rtf_str: str, new_text: str, new_font: str,
@@ -839,8 +868,9 @@ class RTFManipulator:
         prefix = rtf_str[:fonttbl_start] + new_fonttbl
 
         # Tokenize the body (codepage from full header before fonttbl slice)
+        header_prefix = rtf_str[:fonttbl_start]
         rtf_encoding = RTFManipulator._ansicpg_encoding(rtf_str)
-        uc_fallback = RTFManipulator._default_uc_fallback(rtf_str)
+        uc_fallback = RTFManipulator._default_uc_fallback(header_prefix)
         tokens = RTFManipulator._tokenize_rtf(body, hex_encoding=rtf_encoding, initial_uc=uc_fallback)
 
         # 1. Group tokens into paragraphs by control words containing 'par' or 'line'
@@ -849,36 +879,48 @@ class RTFManipulator:
         
         group_depth = 0
         skip_depth = -1
-        
+        uc_stack = [uc_fallback]
+
         for token_type, token_value in tokens:
             if token_type == 'control':
                 if token_value == '{':
                     group_depth += 1
+                    uc_stack.append(uc_stack[-1])
                 elif token_value == '}':
                     if skip_depth != -1 and group_depth <= skip_depth:
                         skip_depth = -1
                     group_depth -= 1
+                    if len(uc_stack) > 1:
+                        uc_stack.pop()
                 else:
                     val = token_value.strip().lower()
+                    m_uc = re.match(r'\\uc(-?\d+)\s?', val)
+                    if m_uc:
+                        try:
+                            uc_stack[-1] = max(0, int(m_uc.group(1)))
+                        except ValueError:
+                            pass
                     if val.startswith('\\colortbl') or val.startswith('\\stylesheet') or val.startswith('\\info') or val.startswith('\\*') or val.startswith('\\pntext') or val.startswith('\\listtext'):
                         if skip_depth == -1:
                             skip_depth = group_depth
-            
-            # Convert text to control if inside a skipped group so it's not translated
-            if token_type == 'text' and skip_depth != -1:
-                token_type = 'control'
+
+            in_skip = skip_depth != -1
+            active_uc = uc_stack[-1]
+            out_type = token_type
+            if token_type == 'text' and in_skip:
+                out_type = 'control'
 
             is_break = False
-            if token_type == 'control':
+            if out_type == 'control':
                 val = token_value.strip().lower()
                 if RTFManipulator._is_rtf_paragraph_break(val):
                     is_break = True
-            
+
             if is_break:
                 paragraphs.append((current_paragraph, token_value))
                 current_paragraph = []
             else:
-                current_paragraph.append((token_type, token_value))
+                current_paragraph.append((out_type, token_value, in_skip, active_uc))
                 
         paragraphs.append((current_paragraph, None)) # Last paragraph (no trailing break)
 
@@ -886,7 +928,9 @@ class RTFManipulator:
         text_paragraphs = []
         for idx, (p_tokens, _) in enumerate(paragraphs):
             p_text_parts = []
-            for t_type, t_val in p_tokens:
+            for item in p_tokens:
+                t_type = item[0]
+                t_val = item[1]
                 if t_type == 'text':
                     p_text_parts.append(t_val)
             p_text = ''.join(p_text_parts)
@@ -914,7 +958,8 @@ class RTFManipulator:
                 
                 # Calculate total original text length in this paragraph
                 orig_text_parts = []
-                for t_type, t_val in p_tokens:
+                for item in p_tokens:
+                    t_type, t_val = item[0], item[1]
                     if t_type == 'text':
                         orig_text_parts.append(t_val)
                 orig_text_full = ''.join(orig_text_parts)
@@ -923,8 +968,9 @@ class RTFManipulator:
                 new_p_tokens = []
                 text_spans = [
                     (idx, t_val)
-                    for idx, (t, t_val) in enumerate(p_tokens)
-                    if t == 'text' and t_val.strip()
+                    for idx, item in enumerate(p_tokens)
+                    if item[0] == 'text' and item[1].strip()
+                    for t_val in [item[1]]
                 ]
                 orig_lens = [len(v) for _, v in text_spans]
                 total_orig = sum(orig_lens) or 1
@@ -941,19 +987,28 @@ class RTFManipulator:
                 span_to_chunk = {idx: chunk for (idx, _), chunk in zip(text_spans, trans_chunks)}
                 font_applied_in_para = False
 
-                for t_idx, (t_type, t_val) in enumerate(p_tokens):
+                for t_idx, item in enumerate(p_tokens):
+                    t_type, t_val = item[0], item[1]
+                    in_skip = item[2] if len(item) > 2 else False
+                    active_uc = item[3] if len(item) > 3 else uc_fallback
                     if t_type == 'text' and t_val.strip():
                         if not font_applied_in_para:
                             new_p_tokens.append(('control', f'\\f{new_font_idx} '))
                             font_applied_in_para = True
                         chunk = span_to_chunk.get(t_idx, '')
-                        new_p_tokens.append(('text', RTFManipulator._escape_rtf_text(chunk, uc_fallback=uc_fallback)))
+                        new_p_tokens.append(
+                            (
+                                'text',
+                                RTFManipulator._escape_rtf_text(
+                                    chunk, uc_fallback=active_uc
+                                ),
+                            )
+                        )
                     elif t_type == 'text':
-                        # Whitespace-only token, preserve as is
                         new_p_tokens.append((t_type, t_val))
                     elif t_type == 'control':
                         stripped = t_val.strip()
-                        if re.match(r'\\f\d+', stripped):
+                        if re.match(r'\\f\d+', stripped) and not in_skip:
                             new_p_tokens.append(('control', f'\\f{new_font_idx} '))
                         else:
                             new_p_tokens.append((t_type, t_val))
@@ -968,8 +1023,8 @@ class RTFManipulator:
         # Reconstruct body
         reconstructed = []
         for p_tokens, p_break in new_paragraphs:
-            for t_type, t_val in p_tokens:
-                reconstructed.append(t_val)
+            for item in p_tokens:
+                reconstructed.append(item[1])
             if p_break:
                 reconstructed.append(p_break)
                 
@@ -983,13 +1038,35 @@ class RTFManipulator:
 
     @staticmethod
     def _default_uc_fallback(rtf_header: str) -> int:
-        match = re.search(r'\\uc(-?\d+)', rtf_header[:2048])
-        if not match:
-            return 1
-        try:
-            return max(0, int(match.group(1)))
-        except ValueError:
-            return 1
+        """Top-level \\ucN in the full header; ignore \\uc inside nested groups."""
+        depth = 0
+        i = 0
+        n = len(rtf_header)
+        while i < n:
+            ch = rtf_header[i]
+            if ch == "{":
+                depth += 1
+                i += 1
+                continue
+            if ch == "}":
+                depth = max(0, depth - 1)
+                i += 1
+                continue
+            if ch == "\\" and depth <= 1:
+                m = re.match(r"\\uc(-?\d+)\s?", rtf_header[i:])
+                if m:
+                    try:
+                        return max(0, int(m.group(1)))
+                    except ValueError:
+                        return 1
+                word = re.match(r"\\[a-zA-Z]+-?\d*\s?", rtf_header[i:])
+                if word:
+                    i += len(word.group(0))
+                    continue
+                i += 2
+                continue
+            i += 1
+        return 1
 
     @staticmethod
     def _ansicpg_encoding(rtf_body: str) -> str:

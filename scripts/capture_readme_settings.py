@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
+from unittest.mock import patch
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SRC = os.path.join(ROOT, "src")
@@ -29,6 +31,10 @@ def main() -> int:
 
     set_qt_application(app)
 
+    _tmp = tempfile.TemporaryDirectory()
+    _cfg_path = os.path.join(_tmp.name, "config.json")
+    _patch = patch("config.Config._resolve_config_path", return_value=_cfg_path)
+    _patch.start()
     config = Config()
     config.data["ui_language"] = "vi"
     os.makedirs(OUT, exist_ok=True)
@@ -43,6 +49,8 @@ def main() -> int:
         print(path, "—", label_for(tid))
         win.close()
 
+    _patch.stop()
+    _tmp.cleanup()
     return 0
 
 

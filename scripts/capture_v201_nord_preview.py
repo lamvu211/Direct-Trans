@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
+from unittest.mock import patch
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SRC = os.path.join(ROOT, "src")
@@ -69,6 +71,10 @@ def _capture_suite(config: Config, app: QApplication, prefix: str) -> list[str]:
 
 
 def main() -> int:
+    _tmp = tempfile.TemporaryDirectory()
+    _cfg_path = os.path.join(_tmp.name, "config.json")
+    _patch = patch("config.Config._resolve_config_path", return_value=_cfg_path)
+    _patch.start()
     app = QApplication.instance() or QApplication([])
     apply_premium_app(app)
     from ui.qt.dispatch import set_qt_application
@@ -89,6 +95,8 @@ def main() -> int:
     print("Saved preview screenshots:")
     for p in saved:
         print(" ", p)
+    _patch.stop()
+    _tmp.cleanup()
     return 0
 
 

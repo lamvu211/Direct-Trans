@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import atexit
 import copy
 import os
+import shutil
 import tempfile
 from unittest.mock import patch
 
@@ -13,10 +15,11 @@ from constants import MODE_POPUP, PROVIDER_GEMINI, PROVIDER_GROQ, PROVIDER_NVIDI
 
 def make_public_screenshot_config() -> Config:
     """Fresh DEFAULT_CONFIG overlay — safe to commit resulting PNGs after visual review."""
-    with tempfile.TemporaryDirectory() as td:
-        cfg_path = os.path.join(td, "config.json")
-        with patch("config.Config._resolve_config_path", return_value=cfg_path):
-            config = Config()
+    td = tempfile.mkdtemp(prefix="directtrans_screenshot_")
+    atexit.register(lambda d=td: shutil.rmtree(d, ignore_errors=True))
+    cfg_path = os.path.join(td, "config.json")
+    with patch("config.Config._resolve_config_path", return_value=cfg_path):
+        config = Config()
     config.data = copy.deepcopy(Config.DEFAULT_CONFIG)
     config.data["ui_language"] = "en"
     config.data["translation_provider"] = PROVIDER_GEMINI
