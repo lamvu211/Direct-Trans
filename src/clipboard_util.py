@@ -477,6 +477,7 @@ class ClipboardUtil:
         target_hwnd: int | None = None,
         clipboard_hints: dict | None = None,
         selection_state: dict | None = None,
+        align_lines: bool = True,
     ):
         """
         Replace the selected text with translated text, preserving formatting.
@@ -488,7 +489,7 @@ class ClipboardUtil:
             prepare_text_selection_for_paste,
         )
 
-        if original_text:
+        if original_text and align_lines:
             translated_text = ClipboardUtil.align_translated_line_structure(
                 original_text, translated_text
             )
@@ -839,7 +840,8 @@ class RTFManipulator:
 
         # Tokenize the body (codepage from full header before fonttbl slice)
         rtf_encoding = RTFManipulator._ansicpg_encoding(rtf_str)
-        tokens = RTFManipulator._tokenize_rtf(body, hex_encoding=rtf_encoding)
+        uc_fallback = RTFManipulator._default_uc_fallback(rtf_str)
+        tokens = RTFManipulator._tokenize_rtf(body, hex_encoding=rtf_encoding, initial_uc=uc_fallback)
 
         # 1. Group tokens into paragraphs by control words containing 'par' or 'line'
         paragraphs = []
@@ -945,7 +947,7 @@ class RTFManipulator:
                             new_p_tokens.append(('control', f'\\f{new_font_idx} '))
                             font_applied_in_para = True
                         chunk = span_to_chunk.get(t_idx, '')
-                        new_p_tokens.append(('text', RTFManipulator._escape_rtf_text(chunk)))
+                        new_p_tokens.append(('text', RTFManipulator._escape_rtf_text(chunk, uc_fallback=uc_fallback)))
                     elif t_type == 'text':
                         # Whitespace-only token, preserve as is
                         new_p_tokens.append((t_type, t_val))
@@ -980,6 +982,16 @@ class RTFManipulator:
         return re.match(r'\\(?:par|line)(?![a-z])', val) is not None
 
     @staticmethod
+    @staticmethod
+    def _default_uc_fallback(rtf_header: str) -> int:
+        match = re.search(r'\\uc(-?\d+)', rtf_header[:2048])
+        if not match:
+            return 1
+        try:
+            return max(0, int(match.group(1)))
+        except ValueError:
+            return 1
+
     def _ansicpg_encoding(rtf_body: str) -> str:
         match = re.search(r'\\ansicpg(\d+)', rtf_body[:2048])
         cp = int(match.group(1)) if match else 1252
@@ -1021,7 +1033,7 @@ class RTFManipulator:
         return i
 
     @staticmethod
-    def _tokenize_rtf(rtf_body: str, hex_encoding: str | None = None) -> list:
+    def _tokenize_rtf(rtf_body: str, hex_encoding: str | None = None, initial_uc: int | None = None) -> list:
         """
         Tokenize RTF body into (type, value) tuples.
         Types: 'control' (control words/symbols), 'group_open', 'group_close', 'text'
@@ -1030,7 +1042,7 @@ class RTFManipulator:
         tokens = []
         i = 0
         length = len(rtf_body)
-        uc_stack = [1]
+        uc_stack = [initial_uc if initial_uc is not None else RTFManipulator._default_uc_fallback(rtf_body)]
         if hex_encoding is None:
             hex_encoding = RTFManipulator._ansicpg_encoding(rtf_body)
 
@@ -1118,7 +1130,7 @@ class RTFManipulator:
         return tokens
 
     @staticmethod
-    def _escape_rtf_text(text: str) -> str:
+    def _escape_rtf_text(text: str, uc_fallback: int = 1) -> str:
         """Escape special RTF characters and encode non-ASCII as Unicode escapes."""
         result = []
         for ch in text:
@@ -1145,7 +1157,10 @@ class RTFManipulator:
                         result.append(f'\\u{signed}?')
                 else:
                     signed = code if code <= 32767 else code - 65536
-                    result.append(f'\\u{signed}?')
+                    repl = '?' * max(1, uc_fallback)
+                    if uc_fallback != 1:
+                        result.append(f'\\uc{uc_fallback} ')
+                    result.append(f'\\u{signed}{repl}')
             else:
                 result.append(ch)
         return ''.join(result)

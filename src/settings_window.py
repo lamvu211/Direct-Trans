@@ -20,6 +20,7 @@ class SettingsWindow:
         on_close_callback=None,
         hotkey_manager=None,
         on_before_api_test=None,
+        on_ui_language_changed=None,
     ):
         self.root = root  # kept for popup / legacy references
         self.config = config
@@ -27,6 +28,7 @@ class SettingsWindow:
         self.on_close_callback = on_close_callback
         self.hotkey_manager = hotkey_manager
         self.on_before_api_test = on_before_api_test
+        self.on_ui_language_changed = on_ui_language_changed
         self.window = None
         self._qt: QtSettingsWindow | None = None
 
@@ -56,6 +58,7 @@ class SettingsWindow:
                 self._handle_close,
                 self.hotkey_manager,
                 on_before_api_test=self.on_before_api_test,
+                on_ui_language_changed=self.on_ui_language_changed,
             )
             self.window = self._qt
             if getattr(sys, "frozen", False):

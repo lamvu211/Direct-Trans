@@ -233,6 +233,9 @@ class ApiSection(QWidget):
         label.setProperty("statusKind", kind or "")
         self._restyle_status(label)
         if label in self._status_labels.values():
+            prov = next((k for k, v in self._status_labels.items() if v is label), None)
+            if prov and prov != self._active_provider():
+                return
             self._sync_toolbar_status_from(label)
 
     def _restyle_status(self, label: QLabel):
@@ -492,6 +495,8 @@ class ApiSection(QWidget):
 
         def _finish_ui(message: str, kind: str | None) -> None:
             if run_id != self._test_generation:
+                return
+            if provider != self._active_provider():
                 return
             if not self._is_alive():
                 return

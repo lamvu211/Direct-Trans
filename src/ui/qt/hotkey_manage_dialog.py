@@ -180,16 +180,16 @@ class HotkeyManageDialog(QDialog):
         return row
 
     def _notify(self):
-        if self.on_save_callback:
-            self.on_save_callback()
-        # Defer hotkey_manager.reload() until dialog closes so pause_translation_hotkeys
-        # remains active while the user continues adding/editing hotkeys in this dialog.
+        # Defer hotkey_manager.reload() and settings callback until dialog closes.
         self._hotkeys_dirty = True
 
     def done(self, result: int) -> None:
-        if self._hotkeys_dirty and self.hotkey_manager:
+        if self._hotkeys_dirty:
             self._hotkeys_dirty = False
-            self.hotkey_manager.reload()
+            if self.on_save_callback:
+                self.on_save_callback()
+            elif self.hotkey_manager:
+                self.hotkey_manager.reload()
         super().done(result)
 
     def _on_delete(self, hotkey_id: str):

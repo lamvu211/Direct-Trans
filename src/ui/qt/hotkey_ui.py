@@ -53,5 +53,5 @@ def pause_translation_hotkeys(hotkey_manager: "HotkeyManager | None"):
     try:
         yield
     finally:
-        if hotkey_manager:
+        if hotkey_manager and hotkey_manager.registration_enabled():
             hotkey_manager.register_all()

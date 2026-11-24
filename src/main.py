@@ -355,13 +355,16 @@ class DirectTransApp:
         threading.Thread(target=self.tray.run, daemon=True).start()
 
         self.hotkey_manager = HotkeyManager(self.config, self._on_hotkey)
+        self.hotkey_manager.set_registration_enabled(lambda: self.enabled)
         self.hotkey_manager.register_all()
 
         # Start single-instance listener using filesystem poll
         self._start_single_instance_listener()
 
         # Packaged exe: always show Settings on startup so users see the app after install
-        if getattr(sys, "frozen", False):
+        from config import is_windows_autostart_launch
+
+        if getattr(sys, "frozen", False) and not is_windows_autostart_launch():
             logging.info("Opening settings window on startup (packaged build).")
             self._schedule_ms(300, self._show_settings)
         elif self.config.needs_setup():
@@ -560,6 +563,7 @@ class DirectTransApp:
                 p.set_provider_change_callback(
                     lambda popup, key: self._on_popup_provider_changed(popup, key)
                 )
+                p.set_clipboard_lock(self._clipboard_lock)
                 p.show(
                     loading=True,
                     target_lang=target_lang_name,
@@ -686,6 +690,7 @@ class DirectTransApp:
                         target_hwnd=original_hwnd,
                         clipboard_hints=clipboard_hints,
                         selection_state=selection_state,
+                        align_lines=not clipboard_hints.get("excel"),
                     )
                 except Exception:
                     def show_fallback():
@@ -770,6 +775,7 @@ class DirectTransApp:
                 on_settings_closed,
                 self.hotkey_manager,
                 on_before_api_test=self.cancel_ongoing_translations,
+                on_ui_language_changed=self._refresh_tray_menu,
             )
             self.settings_window.show()
             self._schedule_startup_settings_focus()
@@ -837,9 +843,16 @@ class DirectTransApp:
         except Exception as e:
             logging.warning(f"Failed to heal auto-start path: {e}")
 
+    def _refresh_tray_menu(self) -> None:
+        if self.tray:
+            try:
+                self.tray._schedule_menu_refresh()
+            except Exception:
+                pass
+
     def _on_settings_saved(self):
         """Callback after settings are saved."""
-        if self.hotkey_manager:
+        if self.hotkey_manager and self.enabled:
             self.hotkey_manager.reload()
 
     def _toggle_enabled(self):

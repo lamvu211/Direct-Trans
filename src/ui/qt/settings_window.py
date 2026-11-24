@@ -52,6 +52,7 @@ class QtSettingsWindow(QWidget):
         on_close_callback=None,
         hotkey_manager=None,
         on_before_api_test=None,
+        on_ui_language_changed=None,
     ):
         super().__init__()
         self.config = config
@@ -59,6 +60,7 @@ class QtSettingsWindow(QWidget):
         self.on_close_callback = on_close_callback
         self.hotkey_manager = hotkey_manager
         self.on_before_api_test = on_before_api_test
+        self.on_ui_language_changed = on_ui_language_changed
         self.current_lang = self.config.data.get("ui_language", "vi")
 
         self.setObjectName("root")
@@ -357,6 +359,12 @@ class QtSettingsWindow(QWidget):
         if code:
             self.update_ui_language(code)
             self.config.set_ui_language(code)
+            cb = getattr(self, "on_ui_language_changed", None)
+            if cb:
+                try:
+                    cb()
+                except Exception:
+                    logging.exception("on_ui_language_changed failed")
 
     def _on_theme_combo_changed(self, index: int):
         tid = self._theme_combo.itemData(index)

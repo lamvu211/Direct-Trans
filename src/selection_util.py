@@ -177,8 +177,8 @@ def capture_selection(focus_hwnd: int | None = None) -> dict | None:
         _send_message_timeout(
             hwnd,
             win32con.EM_GETSEL,
-            ctypes.byref(start_dword),
-            ctypes.byref(end_dword),
+            ctypes.addressof(start_dword),
+            ctypes.addressof(end_dword),
         )
         start, end = int(start_dword.value), int(end_dword.value)
         if end <= start:

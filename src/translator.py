@@ -217,7 +217,13 @@ class BaseHTTPTranslator(TranslationBackend):
     def _track_session(self, session: requests.Session) -> None:
         with self._sessions_lock:
             self._sessions.add(session)
-        weakref.finalize(threading.current_thread(), self._close_session, session)
+
+        def _finalize(sess: requests.Session = session) -> None:
+            self._close_session(sess)
+            with self._sessions_lock:
+                self._sessions.discard(sess)
+
+        weakref.finalize(threading.current_thread(), _finalize)
 
     def _get_session(self) -> requests.Session:
         session = getattr(self._local, "session", None)

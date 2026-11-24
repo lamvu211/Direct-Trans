@@ -320,6 +320,40 @@ def _screen_point_hits_popup_ui(
     return False
 
 
+
+
+def _popup_window_hwnd(popup: "QtPopupWindow") -> int | None:
+    if not _is_qt_valid(popup.window):
+        return None
+    try:
+        return _hwnd_int(popup.window.winId())
+    except Exception:
+        return None
+
+
+def resolve_popup_show_targets(
+    original_hwnd: int | None, open_popups: list
+) -> tuple[int | None, int | None, bool]:
+    """If translating from inside another popup, inherit source root and drop replace HWND."""
+    inherited_source = None
+    from_popup = False
+    if original_hwnd:
+        oh = _hwnd_int(original_hwnd)
+        for pop in open_popups:
+            pw = _popup_window_hwnd(pop)
+            if pw and (oh == pw or oh == _root_hwnd(pw)):
+                inherited_source = pop._source_root_hwnd
+                from_popup = True
+                break
+            if pop.original_hwnd and oh == _hwnd_int(pop.original_hwnd):
+                inherited_source = pop._source_root_hwnd
+                from_popup = True
+                break
+    if from_popup:
+        return None, inherited_source, True
+    return original_hwnd, (_root_hwnd(original_hwnd) if original_hwnd else None), False
+
+
 def _apply_foreground_to_popups(fg_hwnd: int) -> None:
     if not fg_hwnd or not QtPopupWindow.open_popups or not _any_popup_visible():
         return
@@ -647,6 +681,7 @@ class QtPopupWindow:
         self._provider_rev: dict[str, str] = {}
         self._provider_notice: QLabel | None = None
         self._provider_change_callback = None
+        self._clipboard_lock = None
         self._retranslate_token = 0
         self.copy_btn: QPushButton | None = None
         self.replace_btn: QPushButton | None = None
@@ -705,12 +740,16 @@ class QtPopupWindow:
         self.target_lang_name = target_lang or ""
         self.translated_text = translated_text
         self.provider_key = provider_key
-        self.original_hwnd = original_hwnd
-        self._source_root_hwnd = _root_hwnd(original_hwnd) if original_hwnd else None
+        resolved_hwnd, resolved_root, _from_popup = resolve_popup_show_targets(
+            original_hwnd, list(QtPopupWindow.open_popups)
+        )
 
         for p in list(QtPopupWindow.open_popups):
             p.close()
         QtPopupWindow.open_popups.clear()
+
+        self.original_hwnd = resolved_hwnd
+        self._source_root_hwnd = resolved_root
 
         t = self._t()
         ui_lang = self._ui_lang()
@@ -1084,6 +1123,9 @@ class QtPopupWindow:
         popup_h = min(740, max(507, int(avail_h * 0.50)))
         return popup_w, popup_h
 
+    def set_clipboard_lock(self, lock) -> None:
+        self._clipboard_lock = lock
+
     def set_provider_change_callback(self, callback) -> None:
         self._provider_change_callback = callback
 
@@ -1274,7 +1316,7 @@ class QtPopupWindow:
 
     def _sync_action_buttons(self) -> None:
         can_copy = self._state == STATE_READY and bool(self.translated_text)
-        can_replace = can_copy and bool(self.target_lang_code)
+        can_replace = can_copy and bool(self.target_lang_code) and bool(self.original_hwnd)
         if _is_qt_valid(self.copy_btn):
             self.copy_btn.setEnabled(can_copy)
         if _is_qt_valid(self.replace_btn):
@@ -1336,36 +1378,44 @@ class QtPopupWindow:
         self._copy_reset_timer.start(1500)
 
     def _replace(self):
-        if not self.translated_text or not self.target_lang_code:
+        if not self.translated_text or not self.target_lang_code or not self.original_hwnd:
             return
         from clipboard_util import ClipboardUtil
 
         import ctypes
 
-        if self.original_hwnd:
-            target_hwnd = self.original_hwnd
-        else:
-            try:
-                target_hwnd = ctypes.windll.user32.GetForegroundWindow()
-            except Exception:
-                target_hwnd = None
-
         if self.window:
             self.window.hide()
 
+        target_hwnd = self.original_hwnd
+
         def perform_paste():
             time.sleep(0.08)
+            hints = self.clipboard_hints or {}
             try:
                 paste_text = self.translated_text or ""
-                ClipboardUtil.replace_selected_text(
-                    paste_text,
-                    self.original_rtf,
-                    self.target_lang_code,
+                replace_kwargs = dict(
                     original_text=self.original_text,
                     target_hwnd=target_hwnd,
                     clipboard_hints=self.clipboard_hints,
                     selection_state=self.selection_state,
+                    align_lines=not hints.get("excel"),
                 )
+                if self._clipboard_lock is not None:
+                    with self._clipboard_lock:
+                        ClipboardUtil.replace_selected_text(
+                            paste_text,
+                            self.original_rtf,
+                            self.target_lang_code,
+                            **replace_kwargs,
+                        )
+                else:
+                    ClipboardUtil.replace_selected_text(
+                        paste_text,
+                        self.original_rtf,
+                        self.target_lang_code,
+                        **replace_kwargs,
+                    )
             except Exception as e:
                 logging.error("Error replacing text from popup: %s", e)
                 t = self._t()

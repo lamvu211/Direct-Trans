@@ -373,16 +373,16 @@ class Config:
         return res
 
     def set_popup_style(self, theme_id: str | None = None, color: str | None = None, size: int | None = None):
-        if not theme_id:
-            theme_id = self.get_ui_theme()
-        if "popup_styles" not in self.data:
-            self.data["popup_styles"] = {}
-        cur = self.get_popup_style(theme_id)
-        if color is not None:
-            cur["color"] = color.upper()
-        if size is not None:
-            cur["size"] = max(8, min(48, int(size)))
         with self._lock:
+            if not theme_id:
+                theme_id = self.get_ui_theme()
+            if "popup_styles" not in self.data:
+                self.data["popup_styles"] = {}
+            cur = self.get_popup_style(theme_id)
+            if color is not None:
+                cur["color"] = color.upper()
+            if size is not None:
+                cur["size"] = max(8, min(48, int(size)))
             self.data["popup_styles"][theme_id] = cur
             self.save()
 
@@ -492,11 +492,11 @@ class Config:
             self.save()
 
     def update_hotkey(self, hotkey_id: str, **kwargs):
-        for hk in self.data.get('hotkeys', []):
-            if hk.get('id') == hotkey_id:
-                hk.update(kwargs)
-                break
         with self._lock:
+            for hk in self.data.get('hotkeys', []):
+                if hk.get('id') == hotkey_id:
+                    hk.update(kwargs)
+                    break
             self.save()
 
     # --- Auto-start ---

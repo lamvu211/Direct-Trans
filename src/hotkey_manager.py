@@ -131,6 +131,7 @@ class HotkeyManager:
         self.on_hotkey_triggered = on_hotkey_triggered
         self._thread = None
         self._thread_id = None
+        self._registration_enabled = lambda: True
         
         # Start the hotkey message loop thread
         self._start_thread()
@@ -224,8 +225,19 @@ class HotkeyManager:
         registered_hotkeys.clear()
         logging.info("Unregistered all hotkeys.")
 
+    def set_registration_enabled(self, predicate) -> None:
+        self._registration_enabled = predicate or (lambda: True)
+
+    def registration_enabled(self) -> bool:
+        try:
+            return bool(self._registration_enabled())
+        except Exception:
+            return True
+
     def register_all(self):
         """Signal thread to register hotkeys."""
+        if not self.registration_enabled():
+            return
         if self._thread_id:
             user32.PostThreadMessageW(self._thread_id, UPDATE_HOTKEYS_MSG, 1, 0)
 
@@ -236,6 +248,9 @@ class HotkeyManager:
 
     def reload(self):
         """Reload hotkeys (call after settings change)."""
+        if not self.registration_enabled():
+            logging.info("Skipping hotkey reload while translation is paused")
+            return
         self.register_all()
         
     def stop(self):
