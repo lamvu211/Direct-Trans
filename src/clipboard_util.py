@@ -810,7 +810,7 @@ class RTFManipulator:
         rtf_str = original_rtf.decode("latin-1", errors="replace").replace("\x00", "")
         try:
             result = RTFManipulator._do_rtf_replace(
-                rtf_str, new_text, new_font, original_text=original_text
+                rtf_str, new_text, new_font, original_text=original_text, target_lang=target_lang
             )
             return result.encode("latin-1", errors="replace")
         except (ValueError, Exception):
@@ -1058,9 +1058,53 @@ class RTFManipulator:
         )
         return token_chunks
 
+
+    _RTF_VISIBLE_CONTROL_CHARS = {
+        "emdash": "—",
+        "endash": "–",
+        "lquote": "‘",
+        "rquote": "’",
+        "ldblquote": "“",
+        "rdblquote": "”",
+        "emspace": " ",
+        "enspace": " ",
+        "qmspace": " ",
+        "bullet": "•",
+        "tab": "	",
+    }
+    _RTF_VISIBLE_SYMBOL_CHARS = {
+        r"\~": " ",
+        r"\_": "‑",
+        r"\-": "­",
+    }
+
+    @staticmethod
+    def _rtf_visible_control_to_text(control_val: str) -> str | None:
+        raw = control_val.strip()
+        if raw in RTFManipulator._RTF_VISIBLE_SYMBOL_CHARS:
+            return RTFManipulator._RTF_VISIBLE_SYMBOL_CHARS[raw]
+        low = raw.lower()
+        m = re.match(r"\\([a-z]+)(-?\d+)?\s*$", low)
+        if not m or m.group(2) is not None:
+            return None
+        return RTFManipulator._RTF_VISIBLE_CONTROL_CHARS.get(m.group(1))
+
+    @staticmethod
+    def _rtf_fcharset_for_lang(target_lang: str) -> int:
+        if not target_lang:
+            return 0
+        norm = target_lang.lower().replace("_", "-")
+        if norm in ("zh-tw", "zh-hk", "zh-hant"):
+            return 136
+        if norm.startswith("zh"):
+            return 134
+        base = norm.split("-")[0]
+        return {"en": 0, "vi": 163, "ko": 129, "ja": 128, "zh": 134}.get(base, 0)
+
     @staticmethod
     def _do_rtf_replace(rtf_str: str, new_text: str, new_font: str,
-                         original_text: str | None = None) -> str:
+                         original_text: str | None = None,
+                         target_lang: str = "") -> str:
         """
         Replace text content in RTF while preserving control words and paragraph structure.
         """
@@ -1093,7 +1137,8 @@ class RTFManipulator:
         new_font_idx = max_font_idx + 1
 
         # Create new font entry and insert before closing brace of fonttbl
-        new_font_entry = '{\\f' + str(new_font_idx) + ' \\fnil\\fcharset0 ' + new_font + ';}'
+        charset = RTFManipulator._rtf_fcharset_for_lang(target_lang)
+        new_font_entry = '{\\f' + str(new_font_idx) + ' \\fnil\\fcharset' + str(charset) + ' ' + new_font + ';}'
         new_fonttbl = fonttbl_content[:-1] + new_font_entry + '}'
 
         # Replace font table safely without breaking body_start
@@ -1146,12 +1191,18 @@ class RTFManipulator:
             in_skip = skip_depth != -1
             active_uc = uc_stack[-1]
             out_type = token_type
+            out_value = token_value
             if token_type == 'text' and in_skip:
                 out_type = 'control'
+            elif token_type == 'control' and not in_skip:
+                visible_char = RTFManipulator._rtf_visible_control_to_text(token_value)
+                if visible_char is not None:
+                    out_type = 'text'
+                    out_value = visible_char
 
             is_break = False
             if out_type == 'control':
-                val = token_value.strip().lower()
+                val = out_value.strip().lower()
                 if RTFManipulator._is_rtf_paragraph_break(val):
                     is_break = True
 
@@ -1159,7 +1210,7 @@ class RTFManipulator:
                 paragraphs.append((current_paragraph, token_value))
                 current_paragraph = []
             else:
-                current_paragraph.append((out_type, token_value, in_skip, active_uc))
+                current_paragraph.append((out_type, out_value, in_skip, active_uc))
                 
         paragraphs.append((current_paragraph, None)) # Last paragraph (no trailing break)
 
@@ -1248,8 +1299,13 @@ class RTFManipulator:
                         new_p_tokens.append((t_type, text_val))
                     elif t_type == 'control':
                         stripped = t_val.strip()
-                        if re.match(r'\\f\d+', stripped) and not in_skip:
-                            new_p_tokens.append(('control', f'\\f{new_font_idx} '))
+                        if not in_skip:
+                            if re.match(r'\\f\d+$', stripped):
+                                new_p_tokens.append(('control', f'\\f{new_font_idx} '))
+                            elif re.match(r'\\af\d+$', stripped):
+                                new_p_tokens.append(('control', f'\\af{new_font_idx} '))
+                            else:
+                                new_p_tokens.append((t_type, t_val))
                         else:
                             new_p_tokens.append((t_type, t_val))
                     else:

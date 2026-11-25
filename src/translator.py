@@ -584,7 +584,7 @@ class GoogleFreeTranslator(BaseHTTPTranslator):
                 break
             # Try to find a good break point
             break_at = max_len
-            for sep in ('\n\n', '\n', '. ', '! ', '? ', ', ', ' '):
+            for sep in ('\n\n', '\n', '. ', '! ', '? ', '。', '！', '？', '，', '、', ', ', ' '):
                 pos = text.rfind(sep, 0, max_len)
                 if pos > max_len // 2:
                     break_at = pos + len(sep)
