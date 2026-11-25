@@ -890,7 +890,7 @@ class RTFManipulator:
         if low in (r"\ulnone", "\\ulnone"):
             state["ul"] = False
             return
-        m_toggle = re.match(r"\\(b|i|ul|strike|striked)(-?\d+)?", low)
+        m_toggle = re.match(r"\\(b|i|ul|strike|striked)(-?\d+)?$", low)
         if m_toggle:
             key_map = {
                 "b": "b",
@@ -918,19 +918,19 @@ class RTFManipulator:
         if low in (r"\plain", "\\plain"):
             state.update(RTFManipulator._rtf_default_visual_state())
             return
-        m = re.match(r"\\cf(-?\d+)", low)
+        m = re.match(r"\\cf(-?\d+)$", low)
         if m:
             state["cf"] = int(m.group(1))
             return
-        m = re.match(r"\\fs(-?\d+)", low)
+        m = re.match(r"\\fs(-?\d+)$", low)
         if m:
             state["fs"] = int(m.group(1))
             return
-        m = re.match(r"\\highlight(-?\d+)", low)
+        m = re.match(r"\\highlight(-?\d+)$", low)
         if m:
             state["highlight"] = int(m.group(1))
             return
-        m = re.match(r"\\cb(-?\d+)", low)
+        m = re.match(r"\\cb(-?\d+)$", low)
         if m:
             state["cb"] = int(m.group(1))
             return

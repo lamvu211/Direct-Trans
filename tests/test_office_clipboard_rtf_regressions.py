@@ -251,9 +251,9 @@ class TestQaRtfStyleRunScoping(unittest.TestCase):
         )
         visible = _rtf_body_visible_text(out)
         self.assertIn("regular", visible)
-        parts = out.split("{\b")
+        parts = out.split(r"{\b")
         tail = parts[-1] if len(parts) > 1 else out
-        self.assertNotIn("\b", tail.split("regular", 1)[0])
+        self.assertNotIn(r"\b", tail.split("regular", 1)[0])
 
     def test_hello_bold_world_today_restores_regular(self):
         rtf = (
@@ -286,19 +286,39 @@ class TestQaRtfStyleRunScoping(unittest.TestCase):
     def test_leading_whitespace_before_korean_preserved(self):
         rtf = (
             r"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\pard"
-            r":\dbch\f1\u51060?\dbch\f1\u48292?\loch\f0  "
-            r"\dbch\f1\u51452?\par}"
+            r"\loch\f0  \dbch\f0\u51060?\dbch\f0\u48292?\loch\f0  "
+            r"\dbch\f0\u51452?\par}"
         )
         original = _rtf_body_visible_text(rtf)
-        self.assertTrue(original.startswith(":") or " " in original)
-        translated = ": this week"
+        translated = " this week"
         out = RTFManipulator._do_rtf_replace(
             rtf, translated, "Arial", original_text=original
         )
         visible = _rtf_body_visible_text(out)
-        self.assertTrue(
-            visible.startswith(": this week") or visible.startswith(": this")
+        self.assertEqual(visible, translated)
+
+    def test_apply_control_ignores_prefix_collision_words(self):
+        state = RTFManipulator._rtf_default_visual_state()
+        for ctrl in (r"\insrsid456", r"\intbl", r"\bkmkstart", r"\brdrb", r"\box"):
+            s = RTFManipulator._rtf_default_visual_state()
+            RTFManipulator._rtf_apply_control_to_visual_state(s, ctrl)
+            self.assertEqual(s, state)
+
+    def test_korean_insrsid_mid_sentence_single_merged_run(self):
+        rtf = (
+            r"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1 Malgun Gothic;}}"
+            r"\pard\dbch\f1\u51060?\loch\f0  \insrsid456 "
+            r"\dbch\f1\u51452?\loch\f0  \dbch\f1\u44592?\par}"
         )
+        original = _rtf_body_visible_text(rtf)
+        translated = "this week by"
+        out = RTFManipulator._do_rtf_replace(
+            rtf, translated, "Segoe UI", original_text=original
+        )
+        visible = _rtf_body_visible_text(out)
+        self.assertEqual(visible.strip(), translated)
+        self.assertNotIn("thi s", visible)
+        self.assertNotIn("  ", visible)
 
     def test_b1_toggle_distinct_from_regular(self):
         rtf = (
