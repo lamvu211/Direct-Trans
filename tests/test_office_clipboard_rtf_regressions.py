@@ -170,6 +170,70 @@ class TestWordRtfOfficeBugs(unittest.TestCase):
         self.assertIn("B1", visible)
 
 
+
+class TestKoreanWordRtfStyleRunMerge(unittest.TestCase):
+    """Word Korean paragraphs split across dbch/loch runs must not chop English mid-word."""
+
+    def _korean_sentence_rtf(self) -> str:
+        return (
+            r"{\rtf1\ansi\deff0{\fonttbl{\f0\fswiss Arial;}{\f1\fmodern Malgun Gothic;}}"
+            r"\pard\lang1042\insrsid123 \dbch\af1\hich\af0\loch\f0\insrsid456 "
+            r"\dbch\f1\u51060?\dbch\f1\u48292?\loch\f0  "
+            r"\dbch\f1\u51452?\loch\f0  "
+            r"\dbch\f1\u44592?\dbch\f1\u50836?\dbch\f1\u51068?\dbch\f1\u44620?\dbch\f1\u51648?\loch\f0  "
+            r"\dbch\f1\u52509?\dbch\f1\u51333?\loch\f0  "
+            r"\dbch\f1\u44160?\dbch\f1\u53664?\loch\f0  "
+            r"\dbch\f1\u48372?\dbch\f1\u44256?\dbch\f1\u49436?\dbch\f1\u47484?\loch\f0  "
+            r"\dbch\f1\u51228?\dbch\f1\u52636?\dbch\f1\u54644?\loch\f0  "
+            r"\dbch\f1\u51452?\dbch\f1\u49464?\dbch\f1\u50836?\loch\f0 .\par}"
+        )
+
+    def test_uniform_korean_dbch_loch_no_midword_spaces(self):
+        rtf = self._korean_sentence_rtf()
+        original = _rtf_body_visible_text(rtf)
+        translated = "Please submit the final review report by this Friday."
+        out = RTFManipulator._do_rtf_replace(
+            rtf, translated, "Segoe UI", original_text=original
+        )
+        visible = _rtf_body_visible_text(out)
+        self.assertEqual(visible.strip(), translated)
+        self.assertNotIn("  ", visible)
+        self.assertNotIn("Plea se", visible)
+
+    def test_bold_grey_prefix_plus_korean_runs(self):
+        rtf = (
+            r"{\rtf1\ansi\deff0{\fonttbl{\f0\fswiss Arial;}}\pard"
+            r"\b\cf2\lang1033 Korean:\b0\cf0\plain  "
+            + self._korean_sentence_rtf().split(r"\pard", 1)[1]
+        )
+        original = _rtf_body_visible_text(rtf)
+        translated = (
+            "Korean: Please submit the final review report by this Friday."
+        )
+        out = RTFManipulator._do_rtf_replace(
+            rtf, translated, "Segoe UI", original_text=original
+        )
+        visible = _rtf_body_visible_text(out)
+        self.assertEqual(visible.strip(), translated)
+        self.assertIn(r"\b", out)
+        self.assertNotIn("Plea se", visible)
+
+    def test_bold_regular_english_splits_on_word_boundary(self):
+        rtf = (
+            r"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\pard"
+            r"\b Please\b0  submit the final review report by this Friday.\par}"
+        )
+        original = _rtf_body_visible_text(rtf)
+        translated = "Kindly deliver the complete review dossier before Friday."
+        out = RTFManipulator._do_rtf_replace(
+            rtf, translated, "Arial", original_text=original
+        )
+        visible = _rtf_body_visible_text(out)
+        self.assertNotIn("Kind ly", visible)
+        self.assertNotIn("deliv er", visible)
+        self.assertGreater(len(visible.split()), 3)
+
+
 class TestPowerPointCrlfPaste(unittest.TestCase):
     def test_ppt_unicode_multiline_uses_crlf(self):
         out = ClipboardUtil._format_clipboard_paste_text(
@@ -190,3 +254,4 @@ class TestPowerPointCrlfPaste(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
