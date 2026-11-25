@@ -234,6 +234,88 @@ class TestKoreanWordRtfStyleRunMerge(unittest.TestCase):
         self.assertGreater(len(visible.split()), 3)
 
 
+
+
+class TestQaRtfStyleRunScoping(unittest.TestCase):
+    """QA regressions for RTF group scoping and whitespace between style runs."""
+
+    def test_bold_group_does_not_bleed_into_following_text(self):
+        rtf = (
+            r"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\pard"
+            r"{\b Bold} regular text here.\par}"
+        )
+        original = _rtf_body_visible_text(rtf)
+        translated = "Gras regular text here."
+        out = RTFManipulator._do_rtf_replace(
+            rtf, translated, "Arial", original_text=original
+        )
+        visible = _rtf_body_visible_text(out)
+        self.assertIn("regular", visible)
+        parts = out.split("{\b")
+        tail = parts[-1] if len(parts) > 1 else out
+        self.assertNotIn("\b", tail.split("regular", 1)[0])
+
+    def test_hello_bold_world_today_restores_regular(self):
+        rtf = (
+            r"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\pard"
+            r"Hello {\b world} today.\par}"
+        )
+        original = _rtf_body_visible_text(rtf)
+        translated = "Hi bold piece today."
+        out = RTFManipulator._do_rtf_replace(
+            rtf, translated, "Arial", original_text=original
+        )
+        visible = _rtf_body_visible_text(out)
+        self.assertIn("today", visible)
+        self.assertNotIn("bold", visible.lower().replace("bold piece", ""))
+
+    def test_bold_italic_no_double_spaces(self):
+        rtf = (
+            r"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\pard"
+            r"\b Bold\b0  \i Italic\i0\par}"
+        )
+        original = _rtf_body_visible_text(rtf)
+        translated = "In dam In nghieng"
+        out = RTFManipulator._do_rtf_replace(
+            rtf, translated, "Arial", original_text=original
+        )
+        visible = _rtf_body_visible_text(out)
+        self.assertEqual(visible.strip(), translated)
+        self.assertNotIn("  ", visible)
+
+    def test_leading_whitespace_before_korean_preserved(self):
+        rtf = (
+            r"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\pard"
+            r":\dbch\f1\u51060?\dbch\f1\u48292?\loch\f0  "
+            r"\dbch\f1\u51452?\par}"
+        )
+        original = _rtf_body_visible_text(rtf)
+        self.assertTrue(original.startswith(":") or " " in original)
+        translated = ": this week"
+        out = RTFManipulator._do_rtf_replace(
+            rtf, translated, "Arial", original_text=original
+        )
+        visible = _rtf_body_visible_text(out)
+        self.assertTrue(
+            visible.startswith(": this week") or visible.startswith(": this")
+        )
+
+    def test_b1_toggle_distinct_from_regular(self):
+        rtf = (
+            r"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\pard"
+            r"\b1 Bold\b0  regular\par}"
+        )
+        original = _rtf_body_visible_text(rtf)
+        translated = "Dam regular"
+        out = RTFManipulator._do_rtf_replace(
+            rtf, translated, "Arial", original_text=original
+        )
+        visible = _rtf_body_visible_text(out)
+        self.assertEqual(visible.strip(), translated)
+        self.assertIn(r"\b1", out)
+        self.assertIn("regular", visible)
+
+
 class TestPowerPointCrlfPaste(unittest.TestCase):
     def test_ppt_unicode_multiline_uses_crlf(self):
         out = ClipboardUtil._format_clipboard_paste_text(
@@ -254,4 +336,6 @@ class TestPowerPointCrlfPaste(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
 

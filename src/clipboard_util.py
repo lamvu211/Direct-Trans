@@ -887,29 +887,21 @@ class RTFManipulator:
         """Update character-level visual state; ignore script/revision/font noise."""
         val = control_val.strip()
         low = val.lower()
-        if low in (r"\b", "\\b"):
-            state["b"] = True
-            return
-        if low in (r"\b0", "\\b0"):
-            state["b"] = False
-            return
-        if low in (r"\i", "\\i"):
-            state["i"] = True
-            return
-        if low in (r"\i0", "\\i0"):
-            state["i"] = False
-            return
-        if low in (r"\ul", "\\ul"):
-            state["ul"] = True
-            return
-        if low in (r"\ul0", "\\ul0", r"\ulnone", "\\ulnone"):
+        if low in (r"\ulnone", "\\ulnone"):
             state["ul"] = False
             return
-        if low in (r"\strike", "\\strike", r"\striked", "\\striked"):
-            state["strike"] = True
-            return
-        if low in (r"\strike0", "\\strike0", r"\striked0", "\\striked0"):
-            state["strike"] = False
+        m_toggle = re.match(r"\\(b|i|ul|strike|striked)(-?\d+)?", low)
+        if m_toggle:
+            key_map = {
+                "b": "b",
+                "i": "i",
+                "ul": "ul",
+                "strike": "strike",
+                "striked": "strike",
+            }
+            key = key_map[m_toggle.group(1)]
+            param = m_toggle.group(2)
+            state[key] = True if param is None else param != "0"
             return
         if low in (r"\super", "\\super"):
             state["super"] = True
@@ -961,16 +953,38 @@ class RTFManipulator:
 
     @staticmethod
     def _rtf_build_paragraph_style_runs(p_tokens: list) -> list[dict]:
-        state = RTFManipulator._rtf_default_visual_state()
+        state_stack = [RTFManipulator._rtf_default_visual_state()]
         runs: list[dict] = []
         current: dict | None = None
+        substantive_idxs = [
+            t_idx
+            for t_idx, item in enumerate(p_tokens)
+            if item[0] == "text" and item[1].strip()
+        ]
+        first_sub = substantive_idxs[0] if substantive_idxs else None
+        last_sub = substantive_idxs[-1] if substantive_idxs else None
+
         for t_idx, item in enumerate(p_tokens):
             t_type = item[0]
             t_val = item[1]
             in_skip = item[2] if len(item) > 2 else False
             if t_type == "control" and not in_skip:
-                RTFManipulator._rtf_apply_control_to_visual_state(state, t_val)
+                brace = t_val.strip()
+                if brace == "{":
+                    state_stack.append(state_stack[-1].copy())
+                elif brace == "}":
+                    if len(state_stack) > 1:
+                        state_stack.pop()
+                else:
+                    RTFManipulator._rtf_apply_control_to_visual_state(
+                        state_stack[-1], t_val
+                    )
             elif t_type == "text":
+                if first_sub is not None and (
+                    t_idx < first_sub or t_idx > last_sub
+                ):
+                    continue
+                state = state_stack[-1]
                 key = RTFManipulator._rtf_visual_style_key(state)
                 if current is None or current["key"] != key:
                     if current is not None:
@@ -986,6 +1000,21 @@ class RTFManipulator:
         return runs
 
     @staticmethod
+    def _rtf_clear_orphan_whitespace_chunks(
+        runs: list[dict], substantive: list[dict], token_chunks: dict[int, str]
+    ) -> None:
+        if not substantive:
+            return
+        first_sub = min(min(r["token_indices"]) for r in substantive)
+        last_sub = max(max(r["token_indices"]) for r in substantive)
+        for run in runs:
+            if run["orig_len"] > 0:
+                continue
+            for t_idx in run["token_indices"]:
+                if first_sub < t_idx < last_sub:
+                    token_chunks[t_idx] = ""
+
+    @staticmethod
     def _rtf_split_translation_by_style_runs(trans_line: str, runs: list[dict]) -> dict[int, str]:
         """Map paragraph text token index -> replacement chunk (merged style runs)."""
         substantive = [r for r in runs if r["orig_len"] > 0]
@@ -998,6 +1027,9 @@ class RTFManipulator:
             for t_idx in run["token_indices"]:
                 token_chunks[t_idx] = trans_line if first_text else ""
                 first_text = False
+            RTFManipulator._rtf_clear_orphan_whitespace_chunks(
+                runs, substantive, token_chunks
+            )
             return token_chunks
 
         orig_lens = [r["orig_len"] for r in substantive]
@@ -1021,6 +1053,9 @@ class RTFManipulator:
             for t_idx in run["token_indices"]:
                 token_chunks[t_idx] = slice_text if first_text else ""
                 first_text = False
+        RTFManipulator._rtf_clear_orphan_whitespace_chunks(
+            runs, substantive, token_chunks
+        )
         return token_chunks
 
     @staticmethod
