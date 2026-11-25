@@ -60,11 +60,50 @@ class TestRtfVisibleControls(unittest.TestCase):
         self.assertIn(r"\bullet", out)
         self.assertIn(r"\tab", out)
         self.assertIn(r"\f1", out)
-        self.assertNotIn("\bullet ?", out)
+        self.assertNotIn(r"\bullet ?", out)
 
     def test_escape_rtf_text_tab_to_control_word(self):
         self.assertIn(r"\tab ", RTFManipulator._escape_rtf_text("a	b"))
 
+
+
+    def test_emspace_leading_preserved_escaped(self):
+        rtf = (
+            r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\pard\f0 \emspace Hello\par}"
+        )
+        original = _rtf_body_visible_text(rtf)
+        translated = "World"
+        out = RTFManipulator._do_rtf_replace(
+            rtf, translated, "Arial", original_text=original, target_lang="en"
+        )
+        visible = _rtf_body_visible_text(out)
+        self.assertEqual(visible, " World")
+        self.assertNotIn("?World", visible)
+        self.assertIn(r"\u8195?", out)
+
+    def test_tab_leading_preserved_escaped(self):
+        rtf = r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\pard\f0 \tab Hello\par}"
+        original = _rtf_body_visible_text(rtf)
+        out = RTFManipulator._do_rtf_replace(
+            rtf, "World", "Arial", original_text=original, target_lang="en"
+        )
+        self.assertIn(r"\tab ", out)
+        self.assertNotIn("?World", _rtf_body_visible_text(out))
+        out.encode("latin-1", errors="strict")
+
+    def test_empty_paragraph_emspace_no_latin1_question(self):
+        rtf = (
+            r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}\pard\f0 \emspace\par"
+            r"\pard\f0 Body\par}"
+        )
+        original = _rtf_body_visible_text(rtf)
+        out = RTFManipulator._do_rtf_replace(
+            rtf, "Text", "Arial", original_text=original, target_lang="en"
+        )
+        out.encode("latin-1", errors="strict")
+        self.assertIn(r"\u8195?", out)
+        self.assertNotIn(r"\f0 ?\par", out)
+        self.assertEqual(_rtf_body_visible_text(out).strip(), "Text")
 
 class TestRtfFcharsetAndAfRewrite(unittest.TestCase):
     def test_fcharset_per_language(self):
@@ -119,3 +158,4 @@ class TestCjkSplitter(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

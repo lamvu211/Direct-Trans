@@ -1287,16 +1287,18 @@ class RTFManipulator:
                         else:
                             new_p_tokens.append(("text", ""))
                     elif t_type == 'text':
-                        text_val = t_val
+                        escaped = RTFManipulator._escape_rtf_text(
+                            t_val, uc_fallback=active_uc
+                        )
                         if (
                             new_p_tokens
                             and new_p_tokens[-1][0] == 'control'
                             and RTFManipulator._rtf_needs_control_text_delimiter(
-                                new_p_tokens[-1][1], text_val
+                                new_p_tokens[-1][1], escaped
                             )
                         ):
-                            text_val = " " + text_val
-                        new_p_tokens.append((t_type, text_val))
+                            escaped = " " + escaped
+                        new_p_tokens.append((t_type, escaped))
                     elif t_type == 'control':
                         stripped = t_val.strip()
                         if not in_skip:
@@ -1313,8 +1315,27 @@ class RTFManipulator:
                 
                 new_paragraphs.append((new_p_tokens, p_break))
             else:
-                # Preserve empty or non-text paragraph as is
-                new_paragraphs.append((p_tokens, p_break))
+                new_p_tokens = []
+                for item in p_tokens:
+                    t_type, t_val = item[0], item[1]
+                    in_skip = item[2] if len(item) > 2 else False
+                    active_uc = item[3] if len(item) > 3 else uc_fallback
+                    if t_type == 'text' and not in_skip:
+                        escaped = RTFManipulator._escape_rtf_text(
+                            t_val, uc_fallback=active_uc
+                        )
+                        if (
+                            new_p_tokens
+                            and new_p_tokens[-1][0] == 'control'
+                            and RTFManipulator._rtf_needs_control_text_delimiter(
+                                new_p_tokens[-1][1], escaped
+                            )
+                        ):
+                            escaped = " " + escaped
+                        new_p_tokens.append(('text', escaped))
+                    else:
+                        new_p_tokens.append((t_type, t_val))
+                new_paragraphs.append((new_p_tokens, p_break))
 
         # Reconstruct body
         reconstructed = []
