@@ -44,7 +44,7 @@ user32.GetGUIThreadInfo.restype = wintypes.BOOL
 
 def _window_thread_id(hwnd: int) -> int:
     pid = wintypes.DWORD()
-    return int(user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid)))
+    return int(user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid)))
 
 
 def hwnd_process_basename(hwnd: int | None) -> str | None:

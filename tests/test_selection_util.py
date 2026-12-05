@@ -20,10 +20,9 @@ from selection_util import (
 
 class TestSelectionUtil(unittest.TestCase):
     def test_get_window_thread_process_id_high_hwnd_no_overflow(self):
-        high_hwnd = wintypes.HWND(0xFFFFFFFF80000000)
         pid = wintypes.DWORD(0)
         try:
-            user32.GetWindowThreadProcessId(high_hwnd, ctypes.byref(pid))
+            user32.GetWindowThreadProcessId(0xFFFFFFFF80000000, ctypes.byref(pid))
         except (OverflowError, ctypes.ArgumentError) as exc:
             self.fail(f"ctypes rejected 64-bit HWND: {exc}")
 
