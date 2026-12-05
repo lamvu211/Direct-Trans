@@ -1,15 +1,50 @@
+import ctypes
 import os
 import sys
 import unittest
+from ctypes import wintypes
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
 from clipboard_util import ClipboardUtil
-from selection_util import capture_selection, is_em_edit_hwnd, restore_selection
+from selection_util import (
+    GUITHREADINFO,
+    _foreground_focus_hwnd,
+    capture_selection,
+    is_em_edit_hwnd,
+    restore_selection,
+    user32,
+)
 
 
 class TestSelectionUtil(unittest.TestCase):
+    def test_get_window_thread_process_id_high_hwnd_no_overflow(self):
+        high_hwnd = wintypes.HWND(0xFFFFFFFF80000000)
+        pid = wintypes.DWORD(0)
+        try:
+            user32.GetWindowThreadProcessId(high_hwnd, ctypes.byref(pid))
+        except (OverflowError, ctypes.ArgumentError) as exc:
+            self.fail(f"ctypes rejected 64-bit HWND: {exc}")
+
+    def test_foreground_focus_hwnd_high_foreground_handle(self):
+        high_fg = 0xFFFFFFFF80000000
+        focus_hwnd = 0x20040
+        expected_tid = 90210
+
+        def mock_gti(tid, gti_ptr):
+            self.assertEqual(tid, expected_tid)
+            info = ctypes.cast(gti_ptr, ctypes.POINTER(GUITHREADINFO)).contents
+            info.hwndFocus = focus_hwnd
+            return 1
+
+        with patch.object(user32, "GetForegroundWindow", return_value=high_fg):
+            with patch("selection_util._window_thread_id", return_value=expected_tid) as wtid:
+                with patch.object(user32, "GetGUIThreadInfo", side_effect=mock_gti):
+                    result = _foreground_focus_hwnd()
+            wtid.assert_called_once_with(high_fg)
+        self.assertEqual(result, focus_hwnd)
+
     def test_is_em_edit_hwnd(self):
         with patch("selection_util.win32gui.IsWindow", return_value=True):
             with patch("selection_util.win32gui.GetClassName", return_value="Edit"):

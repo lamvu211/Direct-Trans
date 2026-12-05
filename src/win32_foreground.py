@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import ctypes
 import sys
+from ctypes import wintypes
+
+from win32_user32_hwnd import ensure_user32_hwnd_signatures
 
 SW_RESTORE = 9
+
+ensure_user32_hwnd_signatures()
 
 
 def bring_hwnd_to_foreground(hwnd: int) -> None:
@@ -30,7 +35,8 @@ def bring_hwnd_to_foreground(hwnd: int) -> None:
     fg_thread = 0
     if fg:
         try:
-            fg_thread = user32.GetWindowThreadProcessId(fg, None)
+            pid = wintypes.DWORD()
+            fg_thread = int(user32.GetWindowThreadProcessId(fg, ctypes.byref(pid)))
         except Exception:
             fg_thread = 0
     cur_thread = kernel32.GetCurrentThreadId()

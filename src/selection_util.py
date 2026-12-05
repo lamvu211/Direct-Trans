@@ -12,6 +12,8 @@ import win32con
 import win32gui
 import win32process
 
+from win32_user32_hwnd import ensure_user32_hwnd_signatures
+
 _EM_EDIT_CLASS_PREFIXES = ("Edit", "RichEdit", "RICHEDIT")
 
 _WECHAT_PROCESS_NAMES = frozenset({"wechat.exe", "weixin.exe"})
@@ -32,6 +34,17 @@ class GUITHREADINFO(ctypes.Structure):
         ("hwndCaret", wintypes.HWND),
         ("rcCaret", wintypes.RECT),
     ]
+
+
+ensure_user32_hwnd_signatures()
+user32 = ctypes.windll.user32
+user32.GetGUIThreadInfo.argtypes = [wintypes.DWORD, ctypes.POINTER(GUITHREADINFO)]
+user32.GetGUIThreadInfo.restype = wintypes.BOOL
+
+
+def _window_thread_id(hwnd: int) -> int:
+    pid = wintypes.DWORD()
+    return int(user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid)))
 
 
 def hwnd_process_basename(hwnd: int | None) -> str | None:
@@ -94,11 +107,10 @@ def is_wechat_foreground() -> bool:
 
 
 def _foreground_focus_hwnd() -> int | None:
-    user32 = ctypes.windll.user32
     fg = user32.GetForegroundWindow()
     if not fg:
         return None
-    tid = user32.GetWindowThreadProcessId(fg, None)
+    tid = _window_thread_id(int(fg))
     gti = GUITHREADINFO()
     gti.cbSize = ctypes.sizeof(GUITHREADINFO)
     if not user32.GetGUIThreadInfo(tid, ctypes.byref(gti)):
@@ -107,7 +119,6 @@ def _foreground_focus_hwnd() -> int | None:
     return int(focus) if focus else None
 
 
-user32 = ctypes.windll.user32
 user32.SendMessageTimeoutW.argtypes = [
     wintypes.HWND,
     wintypes.UINT,
@@ -234,10 +245,6 @@ def focus_window_for_paste(
     preferred_focus: int | None = None,
     fg_process: str | None = None,
 ) -> int | None:
-    if target_hwnd:
-        target_hwnd = int(target_hwnd) & 0xFFFFFFFF
-    if preferred_focus:
-        preferred_focus = int(preferred_focus) & 0xFFFFFFFF
     """
     Best-effort foreground focus before paste; returns focus control hwnd for logging.
     Skips AttachThreadInput for WeChat (crash-prone with CEF).
@@ -263,7 +270,7 @@ def focus_window_for_paste(
             pass
 
         cur_tid = kernel32.GetCurrentThreadId()
-        target_tid = user32.GetWindowThreadProcessId(target_hwnd, None)
+        target_tid = _window_thread_id(target_hwnd)
         attached = False
         try:
             if use_attach and focus and is_em_edit_hwnd(focus):
