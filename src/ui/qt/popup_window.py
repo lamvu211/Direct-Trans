@@ -36,6 +36,7 @@ from ui.i18n import PROVIDERS, provider_display_name, theme_label_for
 from ui.qt.dispatch import run_on_main
 from ui.qt.theme import qss_for, THEME_IDS
 from ui.qt.widgets import apply_premium_app, fit_combo_to_contents
+from win32_user32_hwnd import ensure_user32_hwnd_signatures
 
 STATE_LOADING = "loading"
 STATE_READY = "ready"
@@ -89,6 +90,7 @@ def _configure_win32_hook_signatures() -> None:
     if sys.platform != "win32":
         return
     try:
+        ensure_user32_hwnd_signatures()
         user32 = ctypes.windll.user32
         user32.SetWindowsHookExW.argtypes = [
             ctypes.c_int,
@@ -118,8 +120,6 @@ def _configure_win32_hook_signatures() -> None:
         user32.SetWinEventHook.restype = wintypes.HANDLE
         user32.UnhookWinEvent.argtypes = [wintypes.HANDLE]
         user32.UnhookWinEvent.restype = wintypes.BOOL
-        user32.GetForegroundWindow.argtypes = []
-        user32.GetForegroundWindow.restype = wintypes.HWND
         user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
         user32.GetAsyncKeyState.restype = ctypes.c_short
     except Exception:
