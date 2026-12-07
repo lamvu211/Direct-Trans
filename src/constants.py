@@ -38,6 +38,6 @@ NVIDIA_CHAT_COMPLETIONS_URL = "https://integrate.api.nvidia.com/v1/chat/completi
 POPUP_WINDOW_MIN_WIDTH = 900
 POPUP_WINDOW_MIN_HEIGHT = 468
 
-APP_VERSION = "2.0.18"
+APP_VERSION = "2.0.19"
 GITHUB_REPO = "lamvu211/Direct-Trans"
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"

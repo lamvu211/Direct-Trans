@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.0.19
+- **Word / Korean**: Fix missing mid-word spaces in RTF output by merging visual style runs; escape preserved RTF Unicode whitespace on replace output.
+- **Word / RTF**: Rewrite `lang` fcharset/af, handle RTF visible controls, and split CJK runs in **`FontMapper`**.
+- **Clipboard**: Fix **`OverflowError`** when the foreground HWND has the high bit set (raw Python `int` in `GWTPID`, declared Win32 `ctypes` signatures).
+- **Build**: `APP_VERSION` **2.0.19**; artifact **`DirectTrans_v2.0.19.exe`**.
+
 ## v2.0.18
 - **Translation**: Removed cross-provider fallback (`fallback_enabled` / `fallback_order` dropped from `config.json` on load). One selected provider per request; failures show localized messages (HTTP codes, timeout, network) via `translation_errors.py`.
 - **Translation**: No HTTP retries on 429/503/network; 12s request timeout. Gemini default model **`gemini-3.1-flash-lite`**, `temperature` 0.2; `thinkingBudget: 0` only for models that accept it (fixes HTTP 400 on `gemini-3.5-flash-lite` / `gemini-flash-lite-latest`).
