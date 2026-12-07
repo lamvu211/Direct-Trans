@@ -60,7 +60,10 @@ class FontMapper:
         if lang_code in FontMapper._lang_cache:
             return FontMapper._lang_cache[lang_code]
 
-        candidates = FontMapper.FONT_MAP.get(lang_code, FontMapper.DEFAULT_FONTS)
+        candidates = FontMapper.FONT_MAP.get(lang_code)
+        if candidates is None:
+            base = lang_code.lower().replace("_", "-").split("-")[0]
+            candidates = FontMapper.FONT_MAP.get(base, FontMapper.DEFAULT_FONTS)
 
         for font in candidates:
             if FontMapper._font_exists(font):

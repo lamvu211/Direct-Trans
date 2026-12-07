@@ -810,7 +810,7 @@ class RTFManipulator:
         rtf_str = original_rtf.decode("latin-1", errors="replace").replace("\x00", "")
         try:
             result = RTFManipulator._do_rtf_replace(
-                rtf_str, new_text, new_font, original_text=original_text
+                rtf_str, new_text, new_font, original_text=original_text, target_lang=target_lang
             )
             return result.encode("latin-1", errors="replace")
         except (ValueError, Exception):
@@ -853,8 +853,258 @@ class RTFManipulator:
         return re.search(r"\\[a-zA-Z]+-?\d*$", prev_fragment) is not None
 
     @staticmethod
+    def _rtf_default_visual_state() -> dict:
+        return {
+            "b": False,
+            "i": False,
+            "ul": False,
+            "strike": False,
+            "cf": None,
+            "fs": None,
+            "highlight": None,
+            "cb": None,
+            "super": False,
+            "sub": False,
+        }
+
+    @staticmethod
+    def _rtf_visual_style_key(state: dict) -> tuple:
+        return (
+            state["b"],
+            state["i"],
+            state["ul"],
+            state["strike"],
+            state["cf"],
+            state["fs"],
+            state["highlight"],
+            state["cb"],
+            state["super"],
+            state["sub"],
+        )
+
+    @staticmethod
+    def _rtf_apply_control_to_visual_state(state: dict, control_val: str) -> None:
+        """Update character-level visual state; ignore script/revision/font noise."""
+        val = control_val.strip()
+        low = val.lower()
+        if low in (r"\ulnone", "\\ulnone"):
+            state["ul"] = False
+            return
+        m_toggle = re.match(r"\\(b|i|ul|strike|striked)(-?\d+)?$", low)
+        if m_toggle:
+            key_map = {
+                "b": "b",
+                "i": "i",
+                "ul": "ul",
+                "strike": "strike",
+                "striked": "strike",
+            }
+            key = key_map[m_toggle.group(1)]
+            param = m_toggle.group(2)
+            state[key] = True if param is None else param != "0"
+            return
+        if low in (r"\super", "\\super"):
+            state["super"] = True
+            state["sub"] = False
+            return
+        if low in (r"\sub", "\\sub"):
+            state["sub"] = True
+            state["super"] = False
+            return
+        if low in (r"\nosupersub", "\\nosupersub"):
+            state["super"] = False
+            state["sub"] = False
+            return
+        if low in (r"\plain", "\\plain"):
+            state.update(RTFManipulator._rtf_default_visual_state())
+            return
+        m = re.match(r"\\cf(-?\d+)$", low)
+        if m:
+            state["cf"] = int(m.group(1))
+            return
+        m = re.match(r"\\fs(-?\d+)$", low)
+        if m:
+            state["fs"] = int(m.group(1))
+            return
+        m = re.match(r"\\highlight(-?\d+)$", low)
+        if m:
+            state["highlight"] = int(m.group(1))
+            return
+        m = re.match(r"\\cb(-?\d+)$", low)
+        if m:
+            state["cb"] = int(m.group(1))
+            return
+
+    @staticmethod
+    def _rtf_snap_split_to_word_boundary(text: str, ideal: int) -> int:
+        if ideal <= 0 or ideal >= len(text):
+            return ideal
+        if text[ideal - 1].isspace() or (ideal < len(text) and text[ideal].isspace()):
+            return ideal
+        for j in range(ideal, len(text)):
+            if text[j].isspace():
+                while j + 1 < len(text) and text[j + 1].isspace():
+                    j += 1
+                return j
+        for j in range(ideal - 1, -1, -1):
+            if text[j].isspace():
+                return j + 1
+        return ideal
+
+    @staticmethod
+    def _rtf_build_paragraph_style_runs(p_tokens: list) -> list[dict]:
+        state_stack = [RTFManipulator._rtf_default_visual_state()]
+        runs: list[dict] = []
+        current: dict | None = None
+        substantive_idxs = [
+            t_idx
+            for t_idx, item in enumerate(p_tokens)
+            if item[0] == "text" and item[1].strip()
+        ]
+        first_sub = substantive_idxs[0] if substantive_idxs else None
+        last_sub = substantive_idxs[-1] if substantive_idxs else None
+
+        for t_idx, item in enumerate(p_tokens):
+            t_type = item[0]
+            t_val = item[1]
+            in_skip = item[2] if len(item) > 2 else False
+            if t_type == "control" and not in_skip:
+                brace = t_val.strip()
+                if brace == "{":
+                    state_stack.append(state_stack[-1].copy())
+                elif brace == "}":
+                    if len(state_stack) > 1:
+                        state_stack.pop()
+                else:
+                    RTFManipulator._rtf_apply_control_to_visual_state(
+                        state_stack[-1], t_val
+                    )
+            elif t_type == "text":
+                if first_sub is not None and (
+                    t_idx < first_sub or t_idx > last_sub
+                ):
+                    continue
+                state = state_stack[-1]
+                key = RTFManipulator._rtf_visual_style_key(state)
+                if current is None or current["key"] != key:
+                    if current is not None:
+                        runs.append(current)
+                    current = {"key": key, "token_indices": [t_idx], "orig_len": 0}
+                else:
+                    current["token_indices"].append(t_idx)
+                stripped = t_val.strip()
+                if stripped:
+                    current["orig_len"] += len(stripped)
+        if current is not None:
+            runs.append(current)
+        return runs
+
+    @staticmethod
+    def _rtf_clear_orphan_whitespace_chunks(
+        runs: list[dict], substantive: list[dict], token_chunks: dict[int, str]
+    ) -> None:
+        if not substantive:
+            return
+        first_sub = min(min(r["token_indices"]) for r in substantive)
+        last_sub = max(max(r["token_indices"]) for r in substantive)
+        for run in runs:
+            if run["orig_len"] > 0:
+                continue
+            for t_idx in run["token_indices"]:
+                if first_sub < t_idx < last_sub:
+                    token_chunks[t_idx] = ""
+
+    @staticmethod
+    def _rtf_split_translation_by_style_runs(trans_line: str, runs: list[dict]) -> dict[int, str]:
+        """Map paragraph text token index -> replacement chunk (merged style runs)."""
+        substantive = [r for r in runs if r["orig_len"] > 0]
+        if not substantive:
+            return {}
+        token_chunks: dict[int, str] = {}
+        if len(substantive) == 1:
+            run = substantive[0]
+            first_text = True
+            for t_idx in run["token_indices"]:
+                token_chunks[t_idx] = trans_line if first_text else ""
+                first_text = False
+            RTFManipulator._rtf_clear_orphan_whitespace_chunks(
+                runs, substantive, token_chunks
+            )
+            return token_chunks
+
+        orig_lens = [r["orig_len"] for r in substantive]
+        total_orig = sum(orig_lens) or 1
+        boundaries = [0]
+        consumed = 0
+        for i, length in enumerate(orig_lens[:-1]):
+            remaining_runs = len(orig_lens) - i - 1
+            take = max(1, round(len(trans_line) * length / total_orig))
+            take = min(take, max(0, len(trans_line) - consumed - remaining_runs))
+            pos = consumed + take
+            pos = RTFManipulator._rtf_snap_split_to_word_boundary(trans_line, pos)
+            pos = max(consumed + 1, min(pos, len(trans_line) - remaining_runs))
+            boundaries.append(pos)
+            consumed = pos
+        boundaries.append(len(trans_line))
+
+        for run, start, end in zip(substantive, boundaries[:-1], boundaries[1:]):
+            slice_text = trans_line[start:end]
+            first_text = True
+            for t_idx in run["token_indices"]:
+                token_chunks[t_idx] = slice_text if first_text else ""
+                first_text = False
+        RTFManipulator._rtf_clear_orphan_whitespace_chunks(
+            runs, substantive, token_chunks
+        )
+        return token_chunks
+
+
+    _RTF_VISIBLE_CONTROL_CHARS = {
+        "emdash": "—",
+        "endash": "–",
+        "lquote": "‘",
+        "rquote": "’",
+        "ldblquote": "“",
+        "rdblquote": "”",
+        "emspace": " ",
+        "enspace": " ",
+        "qmspace": " ",
+        "bullet": "•",
+        "tab": "	",
+    }
+    _RTF_VISIBLE_SYMBOL_CHARS = {
+        r"\~": " ",
+        r"\_": "‑",
+        r"\-": "­",
+    }
+
+    @staticmethod
+    def _rtf_visible_control_to_text(control_val: str) -> str | None:
+        raw = control_val.strip()
+        if raw in RTFManipulator._RTF_VISIBLE_SYMBOL_CHARS:
+            return RTFManipulator._RTF_VISIBLE_SYMBOL_CHARS[raw]
+        low = raw.lower()
+        m = re.match(r"\\([a-z]+)(-?\d+)?\s*$", low)
+        if not m or m.group(2) is not None:
+            return None
+        return RTFManipulator._RTF_VISIBLE_CONTROL_CHARS.get(m.group(1))
+
+    @staticmethod
+    def _rtf_fcharset_for_lang(target_lang: str) -> int:
+        if not target_lang:
+            return 0
+        norm = target_lang.lower().replace("_", "-")
+        if norm in ("zh-tw", "zh-hk", "zh-hant"):
+            return 136
+        if norm.startswith("zh"):
+            return 134
+        base = norm.split("-")[0]
+        return {"en": 0, "vi": 163, "ko": 129, "ja": 128, "zh": 134}.get(base, 0)
+
+    @staticmethod
     def _do_rtf_replace(rtf_str: str, new_text: str, new_font: str,
-                         original_text: str | None = None) -> str:
+                         original_text: str | None = None,
+                         target_lang: str = "") -> str:
         """
         Replace text content in RTF while preserving control words and paragraph structure.
         """
@@ -887,7 +1137,8 @@ class RTFManipulator:
         new_font_idx = max_font_idx + 1
 
         # Create new font entry and insert before closing brace of fonttbl
-        new_font_entry = '{\\f' + str(new_font_idx) + ' \\fnil\\fcharset0 ' + new_font + ';}'
+        charset = RTFManipulator._rtf_fcharset_for_lang(target_lang)
+        new_font_entry = '{\\f' + str(new_font_idx) + ' \\fnil\\fcharset' + str(charset) + ' ' + new_font + ';}'
         new_fonttbl = fonttbl_content[:-1] + new_font_entry + '}'
 
         # Replace font table safely without breaking body_start
@@ -940,12 +1191,18 @@ class RTFManipulator:
             in_skip = skip_depth != -1
             active_uc = uc_stack[-1]
             out_type = token_type
+            out_value = token_value
             if token_type == 'text' and in_skip:
                 out_type = 'control'
+            elif token_type == 'control' and not in_skip:
+                visible_char = RTFManipulator._rtf_visible_control_to_text(token_value)
+                if visible_char is not None:
+                    out_type = 'text'
+                    out_value = visible_char
 
             is_break = False
             if out_type == 'control':
-                val = token_value.strip().lower()
+                val = out_value.strip().lower()
                 if RTFManipulator._is_rtf_paragraph_break(val):
                     is_break = True
 
@@ -953,7 +1210,7 @@ class RTFManipulator:
                 paragraphs.append((current_paragraph, token_value))
                 current_paragraph = []
             else:
-                current_paragraph.append((out_type, token_value, in_skip, active_uc))
+                current_paragraph.append((out_type, out_value, in_skip, active_uc))
                 
         paragraphs.append((current_paragraph, None)) # Last paragraph (no trailing break)
 
@@ -997,65 +1254,60 @@ class RTFManipulator:
                         orig_text_parts.append(t_val)
                 orig_text_full = ''.join(orig_text_parts)
                 
-                # Replace plain text tokens in this paragraph
+                # Replace plain text tokens in this paragraph (merge by visual style)
                 new_p_tokens = []
-                text_spans = [
-                    (idx, t_val)
-                    for idx, item in enumerate(p_tokens)
-                    if item[0] == 'text' and item[1].strip()
-                    for t_val in [item[1]]
-                ]
-                orig_lens = [len(v) for _, v in text_spans]
-                total_orig = sum(orig_lens) or 1
-                trans_chunks = []
-                consumed = 0
-                for i, length in enumerate(orig_lens):
-                    if i == len(orig_lens) - 1:
-                        trans_chunks.append(trans_line[consumed:])
-                    else:
-                        take = max(1, round(len(trans_line) * length / total_orig))
-                        take = min(take, len(trans_line) - consumed)
-                        trans_chunks.append(trans_line[consumed:consumed + take])
-                        consumed += take
-                span_to_chunk = {idx: chunk for (idx, _), chunk in zip(text_spans, trans_chunks)}
+                style_runs = RTFManipulator._rtf_build_paragraph_style_runs(p_tokens)
+                span_to_chunk = RTFManipulator._rtf_split_translation_by_style_runs(
+                    trans_line, style_runs
+                )
                 font_applied_in_para = False
 
                 for t_idx, item in enumerate(p_tokens):
                     t_type, t_val = item[0], item[1]
                     in_skip = item[2] if len(item) > 2 else False
                     active_uc = item[3] if len(item) > 3 else uc_fallback
-                    if t_type == 'text' and t_val.strip():
-                        if not font_applied_in_para:
+                    if t_type == 'text' and t_idx in span_to_chunk:
+                        chunk = span_to_chunk[t_idx]
+                        if chunk and not font_applied_in_para:
                             new_p_tokens.append(('control', f'\\f{new_font_idx} '))
                             font_applied_in_para = True
-                        chunk = span_to_chunk.get(t_idx, "")
-                        if (
-                            new_p_tokens
-                            and new_p_tokens[-1][0] == 'control'
-                            and RTFManipulator._rtf_needs_control_text_delimiter(
-                                new_p_tokens[-1][1], chunk
+                        if chunk:
+                            if (
+                                new_p_tokens
+                                and new_p_tokens[-1][0] == 'control'
+                                and RTFManipulator._rtf_needs_control_text_delimiter(
+                                    new_p_tokens[-1][1], chunk
+                                )
+                            ):
+                                chunk = " " + chunk
+                            escaped = RTFManipulator._escape_rtf_text(
+                                chunk, uc_fallback=active_uc
                             )
-                        ):
-                            chunk = " " + chunk
-                        escaped = RTFManipulator._escape_rtf_text(
-                            chunk, uc_fallback=active_uc
-                        )
-                        new_p_tokens.append(("text", escaped))
+                            new_p_tokens.append(("text", escaped))
+                        else:
+                            new_p_tokens.append(("text", ""))
                     elif t_type == 'text':
-                        text_val = t_val
+                        escaped = RTFManipulator._escape_rtf_text(
+                            t_val, uc_fallback=active_uc
+                        )
                         if (
                             new_p_tokens
                             and new_p_tokens[-1][0] == 'control'
                             and RTFManipulator._rtf_needs_control_text_delimiter(
-                                new_p_tokens[-1][1], text_val
+                                new_p_tokens[-1][1], escaped
                             )
                         ):
-                            text_val = " " + text_val
-                        new_p_tokens.append((t_type, text_val))
+                            escaped = " " + escaped
+                        new_p_tokens.append((t_type, escaped))
                     elif t_type == 'control':
                         stripped = t_val.strip()
-                        if re.match(r'\\f\d+', stripped) and not in_skip:
-                            new_p_tokens.append(('control', f'\\f{new_font_idx} '))
+                        if not in_skip:
+                            if re.match(r'\\f\d+$', stripped):
+                                new_p_tokens.append(('control', f'\\f{new_font_idx} '))
+                            elif re.match(r'\\af\d+$', stripped):
+                                new_p_tokens.append(('control', f'\\af{new_font_idx} '))
+                            else:
+                                new_p_tokens.append((t_type, t_val))
                         else:
                             new_p_tokens.append((t_type, t_val))
                     else:
@@ -1063,8 +1315,27 @@ class RTFManipulator:
                 
                 new_paragraphs.append((new_p_tokens, p_break))
             else:
-                # Preserve empty or non-text paragraph as is
-                new_paragraphs.append((p_tokens, p_break))
+                new_p_tokens = []
+                for item in p_tokens:
+                    t_type, t_val = item[0], item[1]
+                    in_skip = item[2] if len(item) > 2 else False
+                    active_uc = item[3] if len(item) > 3 else uc_fallback
+                    if t_type == 'text' and not in_skip:
+                        escaped = RTFManipulator._escape_rtf_text(
+                            t_val, uc_fallback=active_uc
+                        )
+                        if (
+                            new_p_tokens
+                            and new_p_tokens[-1][0] == 'control'
+                            and RTFManipulator._rtf_needs_control_text_delimiter(
+                                new_p_tokens[-1][1], escaped
+                            )
+                        ):
+                            escaped = " " + escaped
+                        new_p_tokens.append(('text', escaped))
+                    else:
+                        new_p_tokens.append((t_type, t_val))
+                new_paragraphs.append((new_p_tokens, p_break))
 
         # Reconstruct body
         reconstructed = []
