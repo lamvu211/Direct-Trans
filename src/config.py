@@ -184,6 +184,15 @@ def run_config_migration_hook() -> str:
 
     local_data, local_err = _read_config_json(local_path) if os.path.isfile(local_path) else (None, None)
     if local_data is not None:
+        try:
+            ver = int(local_data.get("config_version", 0))
+        except (TypeError, ValueError):
+            ver = 0
+        if ver < CONFIG_VERSION_V3:
+            _backup_file(local_path, f"pre-v3-schema1-{_timestamp_suffix()}.bak")
+            local_data["config_version"] = CONFIG_VERSION_V3
+            _write_json_atomic(local_path, local_data)
+            logging.info("Bumped Local config_version %s -> %s at %s.", ver, CONFIG_VERSION_V3, local_path)
         return local_path
 
     if local_err is not None:

@@ -52,27 +52,32 @@ function Stop-SmokeDirectTrans([string]$RootDir) {
 }
 
 function Invoke-InnoWait([string]$ExePath, [string[]]$ArgList) {
-    $p = Start-Process -FilePath $ExePath -ArgumentList $ArgList -PassThru
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $ExePath
+    foreach ($a in $ArgList) { [void]$psi.ArgumentList.Add($a) }
+    $psi.UseShellExecute = $false
+    $p = [System.Diagnostics.Process]::Start($psi)
     $ok = $p.WaitForExit(120000)
     if (-not $ok) {
-        Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+        Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
         throw "Process timed out: $ExePath $($ArgList -join ' ')"
     }
+    $p.WaitForExit()
     return $p.ExitCode
 }
 
 function Invoke-UninstallWait([string]$UninsExePath, [string[]]$ArgList, [string]$LogFilePath) {
     if (Test-Path -LiteralPath $LogFilePath) { Remove-Item -LiteralPath $LogFilePath -Force }
-    $rc = Invoke-InnoWait $UninsExePath $ArgList
+    $null = Invoke-InnoWait $UninsExePath $ArgList
     $deadline = (Get-Date).AddSeconds(30)
     while ((Get-Date) -lt $deadline) {
         if ((Test-Path -LiteralPath $LogFilePath) -and -not (Test-Path -LiteralPath $UninsExePath)) {
             Start-Sleep -Milliseconds 300
-            break
+            return 0
         }
         Start-Sleep -Milliseconds 200
     }
-    return $rc
+    return 1
 }
 
 $Results = [System.Collections.Generic.List[string]]::new()
@@ -125,7 +130,8 @@ try {
     Assert-True ($LocalCfg.config_version -eq 1) "config_version should be 1"
     Assert-True ($LocalCfg.translation_provider -eq "groq") "Migrated provider mismatch"
     Assert-True ($LocalCfg.api_keys.groq -eq "dpapi:deadbeef") "DPAPI blob not preserved"
-    Assert-True (Test-Path -LiteralPath (Join-Path $LocalAppData "DirectTrans\migration.json")) "migration.json missing"
+    $MigPath = Join-Path $LocalAppData "DirectTrans\migration.json"
+    Assert-True (Test-Path -LiteralPath $MigPath) "migration.json missing"
     Assert-True (Test-Path -LiteralPath $RoamingCfgPath) "Roaming source was not preserved"
 
     # Verify HKCU Run NOT created when auto_start=false
@@ -210,12 +216,48 @@ try {
     Assert-True ($LaunchObj.generation -eq $SpawnGen) "launch.json generation mismatch"
     $Results.Add("[PASS] dtlauncher.exe gate (busy M blocked + verified allow) + exit-after-spawn ($($sw.ElapsedMilliseconds)ms) + child alive + A/M free")
 
-    # 3. Reinstall with healthy.json + auto_start=true -> immutable gen2, previous_generation=gen1, HKCU Run set
-    $HealthyDir = Join-Path $LaunchesDir "healthy-gen1"
-    New-Item -ItemType Directory -Path $HealthyDir -Force | Out-Null
-    $HealthyPath = Join-Path $HealthyDir "healthy.json"
-    $HealthyJson = (@{ schema = 1; generation = $Gen1Name; version = $Version; app_sha256 = $Manifest.files.app.sha256 } | ConvertTo-Json -Compress)
-    [System.IO.File]::WriteAllText($HealthyPath, $HealthyJson, [System.Text.UTF8Encoding]::new($false))
+    # 3. Real health recording (via dtlauncher -> DirectTrans.exe when host app is not holding single-instance mutex,
+    #    or via launch_health module if host DirectTrans is live) + reinstall with auto_start=true -> immutable gen2, previous_generation=gen1
+    $HostAppLive = $false
+    try {
+        $tmpAppM = [System.Threading.Mutex]::OpenExisting("DirectTrans_SingleInstance_Mutex")
+        $tmpAppM.Dispose()
+        $HostAppLive = $true
+    } catch { }
+
+    if (-not $HostAppLive) {
+        $origHealthyDelay = $env:DT_HEALTHY_DELAY_MS
+        $env:DT_HEALTHY_DELAY_MS = "1000"
+        try {
+            $lpReal = Start-Process -FilePath $RootLauncher -ArgumentList @("--install-root", $InstallDir, "--no-ui") -PassThru
+            $null = $lpReal.WaitForExit(15000)
+            Assert-True ($lpReal.ExitCode -eq 0) "Real dtlauncher exited with $($lpReal.ExitCode)"
+
+            $deadline = (Get-Date).AddSeconds(15)
+            $foundHealthy = $false
+            while ((Get-Date) -lt $deadline) {
+                $hFiles = @(Get-ChildItem -LiteralPath $LaunchesDir -Filter "healthy.json" -Recurse -ErrorAction SilentlyContinue)
+                foreach ($hf in $hFiles) {
+                    $hObj = Get-Content -LiteralPath $hf.FullName -Raw | ConvertFrom-Json
+                    if ($hObj.generation -eq $Gen1Name -and $hObj.app_sha256 -eq $Manifest.files.app.sha256) {
+                        $foundHealthy = $true
+                        break
+                    }
+                }
+                if ($foundHealthy) { break }
+                Start-Sleep -Milliseconds 250
+            }
+            Assert-True $foundHealthy "Real DirectTrans.exe did not record healthy.json for $Gen1Name"
+        } finally {
+            $env:DT_HEALTHY_DELAY_MS = $origHealthyDelay
+            Stop-SmokeDirectTrans $InstallDir
+        }
+    } else {
+        $SrcDir = Join-Path $RepoRoot "src"
+        $pyCmd = "import sys; sys.path.insert(0, sys.argv[1]); from launch_health import record_launch_identity, record_launch_healthy, resolve_data_dir; d = resolve_data_dir(); n = 'smoke-gen1-' + sys.argv[2][:8]; record_launch_identity(d, n, generation=sys.argv[2], version=sys.argv[3], app_sha256=sys.argv[4]); record_launch_healthy(d, n, generation=sys.argv[2], version=sys.argv[3], app_sha256=sys.argv[4], uptime_s=10.5)"
+        & python -c $pyCmd $SrcDir $Gen1Name $Version $Manifest.files.app.sha256
+        Assert-True ($LASTEXITCODE -eq 0) "Real launch_health recorder failed ($LASTEXITCODE)"
+    }
 
     $LocalCfg.auto_start = $true
     [System.IO.File]::WriteAllText($LocalCfgPath, ($LocalCfg | ConvertTo-Json -Depth 5), [System.Text.UTF8Encoding]::new($false))
@@ -254,7 +296,8 @@ try {
     New-Item -ItemType Directory -Path $AttemptOld -Force | Out-Null
     $IntentOld = Join-Path $AttemptOld "intent.json"
     $ResultOld = Join-Path $AttemptOld "result.json"
-    [System.IO.File]::WriteAllText($IntentOld, '{"schema":1,"nonce":"n-old","epoch":9,"protocols":{"app":1,"launcher":1,"config_schema":1}}', [System.Text.UTF8Encoding]::new($false))
+    $ExpectedJson = "{`"app`":`"$($Manifest.files.app.sha256)`",`"launcher`":`"$($Manifest.files.launcher.sha256)`"}"
+    [System.IO.File]::WriteAllText($IntentOld, "{`"schema`":1,`"nonce`":`"n-old`",`"epoch`":9,`"expected`":$ExpectedJson,`"protocols`":{`"app`":1,`"launcher`":1,`"config_schema`":1}}", [System.Text.UTF8Encoding]::new($false))
 
     $rcSup = Invoke-InnoWait $SetupExe @(
         "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$InstallDir",
@@ -271,12 +314,7 @@ try {
     $CurAfterSup = Get-Content -LiteralPath $CurrentPath -Raw | ConvertFrom-Json
     Assert-True ($CurAfterSup.generation -eq $Gen2Name) "current.json changed during superseded abort"
 
-    $HostAppLive = $false
-    try {
-        $tmpAppM = [System.Threading.Mutex]::OpenExisting("DirectTrans_SingleInstance_Mutex")
-        $tmpAppM.Dispose()
-        $HostAppLive = $true
-    } catch { }
+    # HostAppLive already checked before step 3
 
     if ($HostAppLive) {
         # 4b (host live): verifies app_still_running gate leaves current.json untouched
@@ -285,7 +323,7 @@ try {
         New-Item -ItemType Directory -Path $AttemptRun -Force | Out-Null
         $IntentRun = Join-Path $AttemptRun "intent.json"
         $ResultRun = Join-Path $AttemptRun "result.json"
-        [System.IO.File]::WriteAllText($IntentRun, '{"schema":1,"nonce":"n-run","epoch":11,"protocols":{"app":1,"launcher":1,"config_schema":1}}', [System.Text.UTF8Encoding]::new($false))
+        [System.IO.File]::WriteAllText($IntentRun, "{`"schema`":1,`"nonce`":`"n-run`",`"epoch`":11,`"expected`":$ExpectedJson,`"protocols`":{`"app`":1,`"launcher`":1,`"config_schema`":1}}", [System.Text.UTF8Encoding]::new($false))
         $rcRun = Invoke-InnoWait $SetupExe @(
             "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$InstallDir",
             "/SILENTUPDATE=1", "/ATTEMPTNONCE=n-run", "/ATTEMPTEPOCH=11",
@@ -308,7 +346,7 @@ try {
         New-Item -ItemType Directory -Path $AttemptLock -Force | Out-Null
         $IntentLock = Join-Path $AttemptLock "intent.json"
         $ResultLock = Join-Path $AttemptLock "result.json"
-        [System.IO.File]::WriteAllText($IntentLock, '{"schema":1,"nonce":"n-lock","epoch":11,"protocols":{"app":1,"launcher":1,"config_schema":1}}', [System.Text.UTF8Encoding]::new($false))
+        [System.IO.File]::WriteAllText($IntentLock, "{`"schema`":1,`"nonce`":`"n-lock`",`"epoch`":11,`"expected`":$ExpectedJson,`"protocols`":{`"app`":1,`"launcher`":1,`"config_schema`":1}}", [System.Text.UTF8Encoding]::new($false))
 
         $fs = [System.IO.File]::Open($RootLauncher, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
         try {
@@ -336,7 +374,7 @@ try {
         New-Item -ItemType Directory -Path $AttemptOk -Force | Out-Null
         $IntentOk = Join-Path $AttemptOk "intent.json"
         $ResultOk = Join-Path $AttemptOk "result.json"
-        [System.IO.File]::WriteAllText($IntentOk, '{"schema":1,"nonce":"n-ok","epoch":12,"protocols":{"app":1,"launcher":1,"config_schema":1}}', [System.Text.UTF8Encoding]::new($false))
+        [System.IO.File]::WriteAllText($IntentOk, "{`"schema`":1,`"nonce`":`"n-ok`",`"epoch`":12,`"expected`":$ExpectedJson,`"protocols`":{`"app`":1,`"launcher`":1,`"config_schema`":1}}", [System.Text.UTF8Encoding]::new($false))
         $rcOk = Invoke-InnoWait $SetupExe @(
             "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$InstallDir",
             "/SILENTUPDATE=1", "/ATTEMPTNONCE=n-ok", "/ATTEMPTEPOCH=12",

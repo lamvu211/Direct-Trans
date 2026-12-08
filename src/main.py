@@ -73,9 +73,27 @@ def _discard_startup_signal_file() -> None:
         logging.debug("Could not remove signal file: %s", e)
 
 
+def _record_second_instance_exit_if_launcher() -> None:
+    try:
+        from launch_health import get_launch_nonce, record_launch_exit, resolve_data_dir
+
+        nonce = get_launch_nonce()
+        if nonce:
+            record_launch_exit(
+                resolve_data_dir(),
+                nonce,
+                generation=os.environ.get("DIRECTTRANS_GENERATION", ""),
+                reason="second_instance",
+                uptime_s=0.0,
+            )
+    except Exception:
+        pass
+
+
 def _signal_existing_instance_and_exit() -> None:
     """Second instance (dev): ask the running copy to show Settings, then exit."""
     _boot_trace("boot: check_single_instance another instance, exiting")
+    _record_second_instance_exit_if_launcher()
     signal_file = os.path.join(LOG_DIR, "directtrans.signal")
     try:
         with open(signal_file, "w", encoding="utf-8") as f:
@@ -111,6 +129,7 @@ def check_single_instance():
                 _boot_trace("boot: check_single_instance acquired mutex after retry")
                 return
             logging.error("Cannot start: another DirectTrans instance is still running")
+            _record_second_instance_exit_if_launcher()
             try:
                 win32api.CloseHandle(sys.app_mutex)
             except Exception:
@@ -141,7 +160,16 @@ else:
 sys.path.insert(0, BASE_DIR)
 
 from config import Config
-from constants import MODE_POPUP, MODE_REPLACE, PROVIDERS_NEED_API_KEY
+from constants import APP_VERSION, MODE_POPUP, MODE_REPLACE, PROVIDERS_NEED_API_KEY
+from launch_health import (
+    HEALTHY_UPTIME_SECONDS,
+    compute_sha256,
+    get_launch_nonce,
+    record_launch_exit,
+    record_launch_healthy,
+    record_launch_identity,
+    resolve_data_dir,
+)
 from tray import TrayIcon
 from hotkey_manager import HotkeyManager
 from translator import TranslationManager
@@ -168,7 +196,77 @@ class DirectTransApp:
         self._gen_lock = threading.Lock()
         self._clipboard_lock = threading.Lock()
         self._current_generation = 0
+        self._launch_started_monotonic = time.monotonic()
+        self._launch_nonce = get_launch_nonce()
+        self._launch_generation = os.environ.get("DIRECTTRANS_GENERATION", "").strip()
+        self._launch_app_sha256 = self._resolve_own_app_sha256()
+        self._healthy_recorded = False
         self.config._theme_listener = self._on_ui_theme_changed
+
+    @staticmethod
+    def _resolve_own_app_sha256() -> str:
+        if getattr(sys, "frozen", False) and os.path.isfile(sys.executable):
+            try:
+                return compute_sha256(sys.executable)
+            except Exception:
+                return ""
+        return ""
+
+    def _record_launch_identity_if_managed(self) -> None:
+        if not self._launch_nonce:
+            return
+        try:
+            from config import is_windows_autostart_launch
+
+            record_launch_identity(
+                resolve_data_dir(),
+                self._launch_nonce,
+                generation=self._launch_generation,
+                version=APP_VERSION,
+                app_sha256=self._launch_app_sha256,
+                autostart=is_windows_autostart_launch(),
+            )
+        except Exception as e:
+            logging.warning("Failed recording launch identity: %s", e)
+
+    def _record_launch_healthy(self) -> None:
+        if not getattr(self, "_launch_nonce", None) or getattr(self, "_healthy_recorded", False):
+            return
+        try:
+            uptime_s = time.monotonic() - getattr(self, "_launch_started_monotonic", time.monotonic())
+            record_launch_healthy(
+                resolve_data_dir(),
+                self._launch_nonce,
+                generation=getattr(self, "_launch_generation", ""),
+                version=APP_VERSION,
+                app_sha256=getattr(self, "_launch_app_sha256", ""),
+                uptime_s=uptime_s,
+            )
+            self._healthy_recorded = True
+            logging.info(
+                "Recorded launch healthy marker (nonce=%s, generation=%s, uptime=%.2fs)",
+                self._launch_nonce,
+                self._launch_generation,
+                uptime_s,
+            )
+        except Exception as e:
+            logging.warning("Failed recording launch healthy marker: %s", e)
+
+    def _record_launch_exit_if_managed(self, reason: str = "user_quit") -> None:
+        nonce = getattr(self, "_launch_nonce", None)
+        if not nonce:
+            return
+        try:
+            uptime_s = time.monotonic() - getattr(self, "_launch_started_monotonic", time.monotonic())
+            record_launch_exit(
+                resolve_data_dir(),
+                nonce,
+                generation=getattr(self, "_launch_generation", ""),
+                reason=reason,
+                uptime_s=uptime_s,
+            )
+        except Exception as e:
+            logging.warning("Failed recording launch exit (%s): %s", reason, e)
 
     def _next_generation(self) -> int:
         with self._gen_lock:
@@ -357,6 +455,15 @@ class DirectTransApp:
         self.hotkey_manager = HotkeyManager(self.config, self._on_hotkey)
         self.hotkey_manager.set_registration_enabled(lambda: self.enabled)
         self.hotkey_manager.register_all()
+
+        if self._launch_nonce:
+            try:
+                healthy_delay_ms = int(
+                    os.environ.get("DT_HEALTHY_DELAY_MS", str(int(HEALTHY_UPTIME_SECONDS * 1000)))
+                )
+            except ValueError:
+                healthy_delay_ms = int(HEALTHY_UPTIME_SECONDS * 1000)
+            self._schedule_ms(max(0, healthy_delay_ms), self._record_launch_healthy)
 
         # Start single-instance listener using filesystem poll
         self._start_single_instance_listener()
@@ -869,14 +976,15 @@ class DirectTransApp:
             else:
                 self.hotkey_manager.unregister_all()
 
-    def _quit(self):
+    def _quit(self, exit_reason: str = "user_quit"):
         """
         Quit the application. 
         Note: os._exit(0) is used to forcefully terminate all threads, 
         including the Windows message loop in HotkeyManager and systray loop,
         preventing the app from hanging in the background.
         """
-        logging.info("=== DirectTrans Shutting Down ===")
+        logging.info("=== DirectTrans Shutting Down (%s) ===", exit_reason)
+        self._record_launch_exit_if_managed(reason=exit_reason)
         self._dismiss_startup_splash()
         if self.hotkey_manager:
             self.hotkey_manager.stop()
@@ -924,6 +1032,7 @@ def run_app(win32_startup_splash=None) -> None:
     _boot_trace("boot: after check_single_instance")
 
     app = DirectTransApp()
+    app._record_launch_identity_if_managed()
     app._win32_startup_splash = win32_startup_splash
     app.run()
 

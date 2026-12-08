@@ -728,6 +728,19 @@ begin
     Result := JsonGetBoolDef(CfgJson, 'auto_start', False);
 end;
 
+function CheckIntentExpectedHashes(const IntentJson, ExpAppSha, ExpLauncherSha: String): Boolean;
+var
+  ExpObj, ActApp, ActLauncher: String;
+begin
+  Result := False;
+  ExpObj := JsonGetStr(IntentJson, 'expected');
+  if (ExpObj = '') or (not IsBasicJsonObject(ExpObj)) then Exit;
+  ActApp := Lowercase(Trim(JsonGetStr(ExpObj, 'app')));
+  ActLauncher := Lowercase(Trim(JsonGetStr(ExpObj, 'launcher')));
+  Result := (ActApp <> '') and (ActLauncher <> '') and
+            (ActApp = ExpAppSha) and (ActLauncher = ExpLauncherSha);
+end;
+
 function CheckIntentProtocols(const IntentJson: String; ExpAppProto, ExpLauncherProto, ExpCfgSchema: Integer): Boolean;
 var
   ProtoObj: String;
@@ -746,22 +759,59 @@ begin
   Result := (ActApp = ExpAppProto) and (ActLauncher = ExpLauncherProto) and (ActCfg = ExpCfgSchema);
 end;
 
+procedure SupersedeOrphanAttemptsManual(const DataDir: String; SelfPid: LongWord; const SelfStart: String);
+var
+  AttemptsDir, AttemptSub, OutcomePath, IntentPath, IntentJson, OutcomeJson: String;
+  FindRec: TFindRec;
+  Epoch: Integer;
+begin
+  AttemptsDir := DataDir + '\updates\attempts';
+  if not DirExists(AttemptsDir) then Exit;
+  if FindFirst(AttemptsDir + '\*', FindRec) then begin
+    try
+      repeat
+        if ((FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and
+           (FindRec.Name <> '.') and (FindRec.Name <> '..') then begin
+          AttemptSub := AttemptsDir + '\' + FindRec.Name;
+          OutcomePath := AttemptSub + '\outcome.json';
+          if not FileExists(OutcomePath) then begin
+            Epoch := -1;
+            IntentPath := AttemptSub + '\intent.json';
+            if ReadTextFile(IntentPath, IntentJson) and IsBasicJsonObject(IntentJson) then
+              Epoch := JsonGetIntDef(IntentJson, 'epoch', -1);
+            OutcomeJson := Format(
+              '{"schema":1,"nonce":"%s","epoch":%d,"decision":"superseded","reason":"manual_install","by":{"pid":%u,"start":"%s"},"at":"%s"}', [
+              JsonEscape(FindRec.Name), Epoch, SelfPid, JsonEscape(SelfStart), JsonEscape(UtcIsoPlaceholder())
+            ]);
+            WriteTextAtomic(OutcomePath, OutcomeJson);
+          end;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
 function ExecuteInstallTransaction(var OutError: String): Boolean;
 var
   SilentUpdate: Boolean;
   AppDir, DataDir, ActivePath, IntentPath, ResultPath, CurrentPath, RootLauncher, TmpLauncher: String;
   Nonce, CoordPid, CoordStart, TargetGen, ExpAppSha, ExpLauncherSha: String;
-  AttemptEpoch, ExpAppProto, ExpLauncherProto, ExpCfgSchema, RetryMs: Integer;
+  ExpAppProtoStr, ExpLauncherProtoStr, ExpCfgSchemaStr, ResultSchemaStr: String;
+  AttemptEpoch, ExpAppProto, ExpLauncherProto, ExpCfgSchema, RetryMs, ActiveEpoch: Integer;
   ActiveJson, IntentJson, OldCurJson, OldGen, OldPrev, OldAppSha, OldLauncherSha: String;
   TmpApp, TmpLauncherExtract, GenDir, GenApp, GenLauncher, GenManifest: String;
   NewAppSha, NewLauncherSha, ManifestJson, NewPrev, CurrentNewJson: String;
-  hM, wM, errM, moveErr, SelfPid: LongWord;
+  hA, wA, errA, hM, wM, errM, moveErr, SelfPid: LongWord;
   SelfStart: String;
   ProtosOk: Boolean;
   Tries: Integer;
 begin
   Result := False;
   OutError := 'Install transaction failed';
+  hA := 0;
+  hM := 0;
 
   SilentUpdate := (GetParamVal('SILENTUPDATE', '0') = '1');
   AppDir := ExpandConstant('{app}');
@@ -785,16 +835,22 @@ begin
   AttemptEpoch := StrToIntDef(GetParamVal('ATTEMPTEPOCH', '-1'), -1);
   IntentPath := GetParamVal('INTENTPATH', '');
   ResultPath := GetParamVal('RESULTPATH', '');
-  ExpAppSha := Lowercase(GetParamVal('EXPECTEDEXESHA256', ''));
-  ExpLauncherSha := Lowercase(GetParamVal('EXPECTEDLAUNCHERSHA256', ''));
-  ExpAppProto := StrToIntDef(GetParamVal('EXPECTEDAPPPROTOCOL', IntToStr(APP_PROTOCOL_CONST)), APP_PROTOCOL_CONST);
-  ExpLauncherProto := StrToIntDef(GetParamVal('EXPECTEDLAUNCHERPROTOCOL', IntToStr(LAUNCHER_PROTOCOL_CONST)), LAUNCHER_PROTOCOL_CONST);
-  ExpCfgSchema := StrToIntDef(GetParamVal('EXPECTEDCONFIGSCHEMA', IntToStr(CONFIG_SCHEMA_CONST)), CONFIG_SCHEMA_CONST);
+  ResultSchemaStr := Trim(GetParamVal('RESULTSCHEMA', ''));
+  ExpAppSha := Lowercase(Trim(GetParamVal('EXPECTEDEXESHA256', '')));
+  ExpLauncherSha := Lowercase(Trim(GetParamVal('EXPECTEDLAUNCHERSHA256', '')));
+  ExpAppProtoStr := Trim(GetParamVal('EXPECTEDAPPPROTOCOL', ''));
+  ExpLauncherProtoStr := Trim(GetParamVal('EXPECTEDLAUNCHERPROTOCOL', ''));
+  ExpCfgSchemaStr := Trim(GetParamVal('EXPECTEDCONFIGSCHEMA', ''));
+  ExpAppProto := StrToIntDef(ExpAppProtoStr, -1);
+  ExpLauncherProto := StrToIntDef(ExpLauncherProtoStr, -1);
+  ExpCfgSchema := StrToIntDef(ExpCfgSchemaStr, -1);
   CoordPid := GetParamVal('COORDINATORPID', '');
   CoordStart := GetParamVal('COORDINATORSTART', '');
 
   if SilentUpdate then begin
-    if (Nonce = '') or (AttemptEpoch < 0) or (IntentPath = '') or (ResultPath = '') then begin
+    if (Nonce = '') or (AttemptEpoch < 0) or (IntentPath = '') or (ResultPath = '') or
+       (ResultSchemaStr <> '1') or (ExpAppSha = '') or (ExpLauncherSha = '') or
+       (ExpAppProto < 0) or (ExpLauncherProto < 0) or (ExpCfgSchema < 0) then begin
       OutError := 'Missing required silent update parameters.';
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'aborted', 'invalid_args', '', OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
       Exit;
@@ -806,16 +862,42 @@ begin
     end;
   end;
 
-  // Acquire ONLY MutationMutex M (never A)
+  // Lock order: manual install acquires A -> M and fences active authority; silent update acquires ONLY M (coordinator holds A).
+  if not SilentUpdate then begin
+    if not AcquireNamedMutex(MUTEX_A_NAME, 10000, hA, wA, errA) then begin
+      OutError := Format('DirectTrans update or launch is in progress (ApplyMutex busy: wait=%u, err=%u).', [wA, errA]);
+      Exit;
+    end;
+  end;
+
   if not AcquireNamedMutex(MUTEX_M_NAME, 10000, hM, wM, errM) then begin
     OutError := Format('Failed to acquire DirectTransMutationMutex (wait=%u, err=%u).', [wM, errM]);
     if SilentUpdate then
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'aborted', 'mutex_busy', '', OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
+    ReleaseAndCloseMutex(hA);
     Exit;
   end;
 
+  ActivePath := DataDir + '\updates\active.json';
+  if not SilentUpdate then begin
+    if FileExists(ActivePath) then begin
+      if (not ReadTextFile(ActivePath, ActiveJson)) or (not IsBasicJsonObject(ActiveJson)) or
+         (JsonGetIntDef(ActiveJson, 'schema', -1) <> 1) or
+         (JsonGetStr(ActiveJson, 'status') = 'active') then begin
+        ActiveEpoch := 0;
+        if IsBasicJsonObject(ActiveJson) then
+          ActiveEpoch := JsonGetIntDef(ActiveJson, 'epoch', 0);
+        if ActiveEpoch < 0 then ActiveEpoch := 0;
+        SupersedeOrphanAttemptsManual(DataDir, SelfPid, SelfStart);
+        WriteTextAtomic(ActivePath, Format(
+          '{"schema":1,"epoch":%d,"nonce":"manual-%s","target_version":"","status":"superseded","updated_at":"%s","terminal":{"decision":"superseded","reason":"manual_install","at":"%s"}}', [
+          ActiveEpoch, JsonEscape(MakeNonce8()), JsonEscape(UtcIsoPlaceholder()), JsonEscape(UtcIsoPlaceholder())
+        ]));
+      end;
+    end;
+  end;
+
   if SilentUpdate then begin
-    ActivePath := DataDir + '\updates\active.json';
     if (not ReadTextFile(ActivePath, ActiveJson)) or (not IsBasicJsonObject(ActiveJson)) or
        (JsonGetIntDef(ActiveJson, 'schema', -1) <> 1) or
        (JsonGetStr(ActiveJson, 'status') = '') or
@@ -824,6 +906,7 @@ begin
       OutError := 'active.json is missing or corrupt.';
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'aborted', 'active_invalid', '', OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
       ReleaseAndCloseMutex(hM);
+      ReleaseAndCloseMutex(hA);
       Exit;
     end;
 
@@ -834,6 +917,7 @@ begin
       OutError := 'Update attempt was superseded.';
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'aborted', 'superseded', '', OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
       ReleaseAndCloseMutex(hM);
+      ReleaseAndCloseMutex(hA);
       Exit;
     end;
 
@@ -843,6 +927,15 @@ begin
       OutError := 'intent.json mismatch or missing.';
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'aborted', 'superseded', '', OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
       ReleaseAndCloseMutex(hM);
+      ReleaseAndCloseMutex(hA);
+      Exit;
+    end;
+
+    if not CheckIntentExpectedHashes(IntentJson, ExpAppSha, ExpLauncherSha) then begin
+      OutError := 'intent.json expected hashes missing or mismatch.';
+      WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'aborted', 'hash_mismatch', '', OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
+      ReleaseAndCloseMutex(hM);
+      ReleaseAndCloseMutex(hA);
       Exit;
     end;
 
@@ -853,6 +946,7 @@ begin
       OutError := 'Protocol or config schema gate mismatch.';
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'aborted', 'unsupported', '', OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
       ReleaseAndCloseMutex(hM);
+      ReleaseAndCloseMutex(hA);
       Exit;
     end;
   end;
@@ -866,6 +960,7 @@ begin
     if SilentUpdate then
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'failed', 'generation_build_failed', '', OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
     ReleaseAndCloseMutex(hM);
+    ReleaseAndCloseMutex(hA);
     Exit;
   end;
 
@@ -875,24 +970,26 @@ begin
   NewLauncherSha := Lowercase(GetSHA256OfFile(TmpLauncherExtract));
 
   if SilentUpdate then begin
-    if (ExpAppSha <> '') and (NewAppSha <> ExpAppSha) then begin
+    if NewAppSha <> ExpAppSha then begin
       OutError := 'App payload SHA256 mismatch.';
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'failed', 'payload_hash_mismatch', '', OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
       ReleaseAndCloseMutex(hM);
+      ReleaseAndCloseMutex(hA);
       Exit;
     end;
-    if (ExpLauncherSha <> '') and (NewLauncherSha <> ExpLauncherSha) then begin
+    if NewLauncherSha <> ExpLauncherSha then begin
       OutError := 'Launcher payload SHA256 mismatch.';
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'failed', 'launcher_hash_mismatch', '', OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
       ReleaseAndCloseMutex(hM);
+      ReleaseAndCloseMutex(hA);
       Exit;
     end;
   end;
 
-  // In silent update mode, verify running DirectTrans instance has exited
+  // In silent update mode, verify running DirectTrans instance has exited (60s spec timeout)
   if SilentUpdate then begin
     RetryMs := 0;
-    while IsSingleInstanceMutexHeld() and (RetryMs < 1500) do begin
+    while IsSingleInstanceMutexHeld() and (RetryMs < 60000) do begin
       WinSleep(250);
       RetryMs := RetryMs + 250;
     end;
@@ -900,6 +997,7 @@ begin
       OutError := 'DirectTrans is still running. Please exit DirectTrans and retry.';
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'failed', 'app_still_running', '', OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
       ReleaseAndCloseMutex(hM);
+      ReleaseAndCloseMutex(hA);
       Exit;
     end;
   end;
@@ -918,6 +1016,7 @@ begin
     if SilentUpdate then
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'failed', 'generation_build_failed', TargetGen, OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
     ReleaseAndCloseMutex(hM);
+    ReleaseAndCloseMutex(hA);
     Exit;
   end;
 
@@ -926,6 +1025,7 @@ begin
     if not WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'started', '', TargetGen, OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart) then begin
       OutError := 'Failed to write result.json started marker.';
       ReleaseAndCloseMutex(hM);
+      ReleaseAndCloseMutex(hA);
       Exit;
     end;
   end;
@@ -943,6 +1043,7 @@ begin
     if SilentUpdate then
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'failed', 'generation_build_failed', TargetGen, OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
     ReleaseAndCloseMutex(hM);
+    ReleaseAndCloseMutex(hA);
     Exit;
   end;
 
@@ -956,6 +1057,7 @@ begin
     if SilentUpdate then
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'failed', 'generation_build_failed', TargetGen, OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
     ReleaseAndCloseMutex(hM);
+    ReleaseAndCloseMutex(hA);
     Exit;
   end;
 
@@ -965,6 +1067,7 @@ begin
     if SilentUpdate then
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'failed', 'generation_build_failed', TargetGen, OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
     ReleaseAndCloseMutex(hM);
+    ReleaseAndCloseMutex(hA);
     Exit;
   end;
 
@@ -979,6 +1082,7 @@ begin
     if SilentUpdate then
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'failed', 'generation_build_failed', TargetGen, OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
     ReleaseAndCloseMutex(hM);
+    ReleaseAndCloseMutex(hA);
     Exit;
   end;
 
@@ -989,6 +1093,7 @@ begin
     if SilentUpdate then
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'failed', 'launcher_locked', TargetGen, OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
     ReleaseAndCloseMutex(hM);
+    ReleaseAndCloseMutex(hA);
     Exit;
   end;
   if not MoveFileExW(TmpLauncher, RootLauncher, MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH) then begin
@@ -998,6 +1103,7 @@ begin
     if SilentUpdate then
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'failed', 'launcher_locked', TargetGen, OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
     ReleaseAndCloseMutex(hM);
+    ReleaseAndCloseMutex(hA);
     Exit;
   end;
 
@@ -1018,6 +1124,7 @@ begin
     if SilentUpdate then
       WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'failed', 'commit_failed', TargetGen, OldAppSha, OldLauncherSha, '', '', False, SelfPid, SelfStart);
     ReleaseAndCloseMutex(hM);
+    ReleaseAndCloseMutex(hA);
     Exit;
   end;
 
@@ -1026,6 +1133,7 @@ begin
     WriteResultJson(ResultPath, Nonce, AttemptEpoch, APP_VERSION_CONST, 'done', '', TargetGen, OldAppSha, OldLauncherSha, NewAppSha, NewLauncherSha, True, SelfPid, SelfStart);
 
   ReleaseAndCloseMutex(hM);
+  ReleaseAndCloseMutex(hA);
   LogLine('Install transaction succeeded: generation=' + TargetGen + ' previous=' + NewPrev);
   Result := True;
 end;
@@ -1058,7 +1166,7 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  RootLauncher, DataDir, RoamingDir, RunCmd: String;
+  RootLauncher, DataDir, RoamingDir, RunCmd, RegVal, ParsedExe, Remainder, ExpectedLauncher: String;
   ExecCode: Integer;
 begin
   if CurStep = ssPostInstall then begin
@@ -1074,15 +1182,51 @@ begin
         LogLine('config_migration_hook (--migrate-config) failed to execute');
     end;
 
-    // Only set/update HKCU Run when preference auto_start is already true
+    // Only set/update HKCU Run when preference auto_start is already true; otherwise remove stale entry pointing to {app}
     if ShouldEnableAutostartFromConfig(DataDir, RoamingDir) then begin
       RunCmd := '"' + RootLauncher + '" --windows-autostart';
       if RegWriteStringValue(HKEY_CURRENT_USER, RUN_REG_SUBKEY, RUN_REG_VALUE, RunCmd) then
         LogLine('Updated HKCU Run autostart -> ' + RunCmd)
       else
         LogLine('Failed to update HKCU Run autostart');
+    end else begin
+      ExpectedLauncher := Lowercase(ExpandFileName(RootLauncher));
+      if RegQueryStringValue(HKEY_CURRENT_USER, RUN_REG_SUBKEY, RUN_REG_VALUE, RegVal) then begin
+        if ParseAutostartCommand(RegVal, ParsedExe, Remainder) then begin
+          if Lowercase(ExpandFileName(ParsedExe)) = ExpectedLauncher then begin
+            if RegDeleteValue(HKEY_CURRENT_USER, RUN_REG_SUBKEY, RUN_REG_VALUE) then
+              LogLine('Removed stale HKCU Run autostart -> ' + ExpectedLauncher)
+            else
+              LogLine('Failed to remove stale HKCU Run autostart');
+          end;
+        end;
+      end;
     end;
     FlushInstallerLog();
+  end;
+end;
+
+procedure CloseRunningAppForUninstall(const AppDir: String);
+var
+  PsExe, EscDir, Cmd, NormDir: String;
+  ExecCode: Integer;
+begin
+  NormDir := AddBackslash(ExpandFileName(AppDir));
+  EscDir := NormDir;
+  StringChangeEx(EscDir, '''', '''''', True);
+  PsExe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+  if FileExists(PsExe) then begin
+    Cmd := Format(
+      '-NoProfile -NonInteractive -WindowStyle Hidden -Command "$p = ''%s''.ToLowerInvariant(); ' +
+      '$procs = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant().StartsWith($p) -and ($_.Name -match ''^(DirectTrans|dtlauncher).*\.exe$'') }; ' +
+      'foreach ($pr in $procs) { $gp = Get-Process -Id $pr.ProcessId -ErrorAction SilentlyContinue; if ($gp) { $null = $gp.CloseMainWindow(); } }; ' +
+      'Start-Sleep -Milliseconds 800; ' +
+      '$procs2 = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant().StartsWith($p) -and ($_.Name -match ''^(DirectTrans|dtlauncher).*\.exe$'') }; ' +
+      'foreach ($pr in $procs2) { Stop-Process -Id $pr.ProcessId -Force -ErrorAction SilentlyContinue }"', [EscDir]);
+    if Exec(PsExe, Cmd, '', SW_HIDE, ewWaitUntilTerminated, ExecCode) then
+      LogLine(Format('Uninstall closed running processes under %s (exit=%d)', [NormDir, ExecCode]))
+    else
+      LogLine('Uninstall failed to invoke powershell process cleanup');
   end;
 end;
 
@@ -1150,6 +1294,9 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   RegVal, ParsedExe, Remainder, ExpectedLauncher, DataDir: String;
 begin
+  if CurUninstallStep = usUninstall then begin
+    CloseRunningAppForUninstall(ExpandConstant('{app}'));
+  end;
   if CurUninstallStep = usPostUninstall then begin
     ExpectedLauncher := Lowercase(ExpandFileName(ExpandConstant('{app}\dtlauncher.exe')));
     if RegQueryStringValue(HKEY_CURRENT_USER, RUN_REG_SUBKEY, RUN_REG_VALUE, RegVal) then begin

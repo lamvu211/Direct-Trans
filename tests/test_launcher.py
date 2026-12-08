@@ -151,7 +151,10 @@ class TestLauncherGate(unittest.TestCase):
 
             # Containment failure
             _create_generation(root, "3.0.0-escape")
-            with patch("launcher.get_final_path", side_effect=[r"C:\install\generations\3.0.0-escape", r"C:\evil\DirectTrans.exe", r"C:\install\generations\3.0.0-escape\dtlauncher.exe"]):
+            with patch("launcher.get_final_path", return_value=r"C:\install\generations\3.0.0-escape"), patch(
+                "launcher.get_final_path_from_handle",
+                side_effect=[r"C:\evil\DirectTrans.exe", r"C:\install\generations\3.0.0-escape\dtlauncher.exe"],
+            ):
                 ok, reason, _ = launcher.verify_generation(str(root), "3.0.0-escape")
             self.assertFalse(ok)
             self.assertEqual(reason, "containment_failed")
@@ -266,8 +269,210 @@ class TestLauncherGate(unittest.TestCase):
             outcome = json.loads((orphan / "outcome.json").read_text(encoding="utf-8"))
             self.assertEqual(outcome["decision"], "superseded")
             self.assertEqual(outcome["reason"], "active_corrupt")
-            self.assertFalse((updates / "active.json").exists())
+            active_tomb = json.loads((updates / "active.json").read_text(encoding="utf-8"))
+            self.assertEqual(active_tomb["status"], "terminal")
+            self.assertEqual(active_tomb["epoch"], 4)
+            self.assertEqual(active_tomb["terminal"]["reason"], "active_corrupt")
             self.assertEqual(len(list(updates.glob("active.json.corrupt-*.bak"))), 1)
+
+    def test_missing_active_fences_orphans_and_writes_tombstone(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "install"
+            local = Path(td) / "local"
+            updates = local / "DirectTrans" / "updates"
+            orphan = updates / "attempts" / "orphan-missing-1"
+            orphan.mkdir(parents=True)
+            (orphan / "intent.json").write_text(json.dumps({"epoch": 7}), encoding="utf-8")
+
+            m = _create_generation(root, "3.0.0-gen1")
+            _write_current(root, m)
+
+            a_name = f"Local\\DTTestA_{os.getpid()}_{time.monotonic_ns()}"
+            m_name = f"Local\\DTTestM_{os.getpid()}_{time.monotonic_ns()}"
+            with patch.dict(
+                os.environ,
+                {
+                    "LOCALAPPDATA": str(local),
+                    "DIRECTTRANS_INSTALL_ROOT": str(root),
+                    "DT_APPLY_MUTEX": a_name,
+                    "DT_MUTATION_MUTEX": m_name,
+                    "DT_LAUNCHER_NO_UI": "1",
+                },
+                clear=False,
+            ), patch("launcher.spawn_app_nonblocking", return_value=(True, 112, 0)):
+                rc = launcher.run_launcher([])
+
+            self.assertEqual(rc, 0)
+            outcome = json.loads((orphan / "outcome.json").read_text(encoding="utf-8"))
+            self.assertEqual(outcome["decision"], "superseded")
+            self.assertEqual(outcome["reason"], "active_missing")
+            active_tomb = json.loads((updates / "active.json").read_text(encoding="utf-8"))
+            self.assertEqual(active_tomb["status"], "terminal")
+            self.assertEqual(active_tomb["epoch"], 7)
+            self.assertEqual(active_tomb["terminal"]["reason"], "active_missing")
+
+    def test_anti_toctou_holds_file_share_read_across_spawn(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "install"
+            local = Path(td) / "local"
+            local.mkdir()
+            m = _create_generation(root, "3.0.0-toctou")
+            _write_current(root, m)
+            app_exe = root / "generations" / "3.0.0-toctou" / "DirectTrans.exe"
+            other_exe = Path(td) / "evil.exe"
+            other_exe.write_bytes(b"evil")
+
+            write_blocked_during_spawn = []
+            replace_blocked_during_spawn = []
+
+            def fake_spawn(exe_path, forwarded_args, work_dir, extra_env):
+                try:
+                    with open(app_exe, "wb") as f:
+                        f.write(b"hijack")
+                    write_blocked_during_spawn.append(False)
+                except PermissionError:
+                    write_blocked_during_spawn.append(True)
+                try:
+                    os.replace(other_exe, app_exe)
+                    replace_blocked_during_spawn.append(False)
+                except PermissionError:
+                    replace_blocked_during_spawn.append(True)
+                return True, 555, 0
+
+            a_name = f"Local\\DTTestA_{os.getpid()}_{time.monotonic_ns()}"
+            m_name = f"Local\\DTTestM_{os.getpid()}_{time.monotonic_ns()}"
+            with patch.dict(
+                os.environ,
+                {
+                    "LOCALAPPDATA": str(local),
+                    "DIRECTTRANS_INSTALL_ROOT": str(root),
+                    "DT_APPLY_MUTEX": a_name,
+                    "DT_MUTATION_MUTEX": m_name,
+                    "DT_LAUNCHER_NO_UI": "1",
+                },
+                clear=False,
+            ), patch("launcher.spawn_app_nonblocking", side_effect=fake_spawn):
+                rc = launcher.run_launcher([])
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(write_blocked_during_spawn, [True])
+            self.assertEqual(replace_blocked_during_spawn, [True])
+            # Handles must be closed after spawn_app_nonblocking returns
+            with open(app_exe, "ab") as f:
+                f.write(b"")
+
+    def test_launch_health_classification_and_threshold_auto_rollback(self):
+        from datetime import datetime, timedelta, timezone
+        import launch_health
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "install"
+            local = Path(td) / "local"
+            updates = local / "DirectTrans" / "updates"
+            updates.mkdir(parents=True)
+
+            _create_generation(root, "3.0.0-gen1", version="3.0.0", app_bytes=b"good-v1")
+            m2 = _create_generation(root, "3.1.0-gen2", version="3.1.0", app_bytes=b"bad-v2")
+            _write_current(root, m2, previous_generation="3.0.0-gen1")
+
+            # Seed 2s user_quit -> intentional_exit, NOT crash
+            q_dir = updates / "launches" / "q1"
+            q_dir.mkdir(parents=True)
+            (q_dir / "launch.json").write_text(json.dumps({"generation": "3.1.0-gen2", "at": "2026-12-08T10:00:00Z"}), encoding="utf-8")
+            (q_dir / "identity.json").write_text(json.dumps({"generation": "3.1.0-gen2", "pid": 999999, "start": "0:1", "at": "2026-12-08T10:00:00Z"}), encoding="utf-8")
+            (q_dir / "exit.json").write_text(json.dumps({"generation": "3.1.0-gen2", "reason": "user_quit", "uptime_s": 2.0, "at": "2026-12-08T10:00:02Z"}), encoding="utf-8")
+            cat_q, _ = launch_health.classify_launch_dir(str(q_dir))
+            self.assertEqual(cat_q, "intentional_exit")
+
+            # Seed 3 dead-identity crashes for 3.1.0-gen2
+            for idx in range(3):
+                c_dir = updates / "launches" / f"c{idx}"
+                c_dir.mkdir(parents=True)
+                ts = (datetime(2026, 12, 8, 10, 1, idx, tzinfo=timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                (c_dir / "launch.json").write_text(json.dumps({"generation": "3.1.0-gen2", "app_sha256": m2["app_sha256"], "at": ts}), encoding="utf-8")
+                (c_dir / "identity.json").write_text(json.dumps({"generation": "3.1.0-gen2", "app_sha256": m2["app_sha256"], "pid": 999990 + idx, "start": "1:2", "at": ts}), encoding="utf-8")
+
+            # Also verify >=30s without identity classifies as launch_failure while <30s is inconclusive
+            lf_dir = updates / "launches" / "lf1"
+            lf_dir.mkdir(parents=True)
+            old_ts = (datetime.now(timezone.utc) - timedelta(seconds=35)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            (lf_dir / "launch.json").write_text(json.dumps({"generation": "3.1.0-gen2", "at": old_ts}), encoding="utf-8")
+            self.assertEqual(launch_health.classify_launch_dir(str(lf_dir))[0], "launch_failure")
+
+            inc_dir = updates / "launches" / "inc1"
+            inc_dir.mkdir(parents=True)
+            new_ts = (datetime.now(timezone.utc) - timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            (inc_dir / "launch.json").write_text(json.dumps({"generation": "3.1.0-gen2", "at": new_ts}), encoding="utf-8")
+            self.assertEqual(launch_health.classify_launch_dir(str(inc_dir))[0], "inconclusive")
+
+            spawned = []
+            a_name = f"Local\\DTTestA_{os.getpid()}_{time.monotonic_ns()}"
+            m_name = f"Local\\DTTestM_{os.getpid()}_{time.monotonic_ns()}"
+            with patch.dict(
+                os.environ,
+                {
+                    "LOCALAPPDATA": str(local),
+                    "DIRECTTRANS_INSTALL_ROOT": str(root),
+                    "DT_APPLY_MUTEX": a_name,
+                    "DT_MUTATION_MUTEX": m_name,
+                    "DT_LAUNCHER_NO_UI": "1",
+                },
+                clear=False,
+            ), patch("launcher.spawn_app_nonblocking", side_effect=lambda app_exe, *a, **kw: (spawned.append(app_exe) or True, 777, 0)):
+                rc = launcher.run_launcher([])
+
+            self.assertEqual(rc, 0)
+            self.assertIn("3.0.0-gen1", spawned[0])
+            cur_after = json.loads((root / "current.json").read_text(encoding="utf-8"))
+            self.assertEqual(cur_after["generation"], "3.0.0-gen1")
+            self.assertTrue(launch_health.is_quarantined(str(updates), version="3.1.0", app_sha256=m2["app_sha256"]))
+
+    def test_auto_rollback_refused_on_protocol_mismatch_and_recovery_promote_requires_healthy(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "install"
+            local = Path(td) / "local"
+            updates = local / "DirectTrans" / "updates"
+            updates.mkdir(parents=True)
+
+            _create_generation(root, "2.9.0-prev", version="2.9.0", app_bytes=b"v2-prev", app_protocol=1)
+            cur_cross = {
+                "schema": 1,
+                "generation": "4.0.0-bad",
+                "previous_generation": "2.9.0-prev",
+                "version": "4.0.0",
+                "app_sha256": "0" * 64,
+                "launcher_sha256": "0" * 64,
+                "app_protocol": 2,
+                "launcher_protocol": 1,
+                "config_schema": 1,
+            }
+            logger = launcher._setup_logger(str(local / "DirectTrans"))
+            restored, _ = launcher._restore_previous_generation(root.as_posix(), cur_cross, logger)
+            self.assertFalse(restored)
+
+            # Recovery promote check: gen1 NOT healthy-confirmed -> previous_generation stays old_prev
+            m_old = _create_generation(root, "3.0.0-old", version="3.0.0", app_bytes=b"old")
+            m_cur = _create_generation(root, "3.0.1-unhealthy", version="3.0.1", app_bytes=b"cur")
+            m_new = _create_generation(root, "3.0.2-new", version="3.0.2", app_bytes=b"new")
+            _write_current(root, m_cur, previous_generation="3.0.0-old")
+            cur_obj = json.loads((root / "current.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                launcher._promote_previous_if_healthy(str(root), str(updates), cur_obj, m_new["generation"]),
+                "3.0.0-old",
+            )
+            # Now add healthy.json for 3.0.1-unhealthy -> promotes to 3.0.1-unhealthy
+            h_dir = updates / "launches" / "h1"
+            h_dir.mkdir(parents=True)
+            (h_dir / "healthy.json").write_text(
+                json.dumps({"schema": 1, "generation": "3.0.1-unhealthy", "app_sha256": m_cur["app_sha256"]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                launcher._promote_previous_if_healthy(str(root), str(updates), cur_obj, m_new["generation"]),
+                "3.0.1-unhealthy",
+            )
+            for h in list(logger.handlers):
+                h.close()
 
     def test_migrate_config_flag_runs_hook_idempotently(self):
         with tempfile.TemporaryDirectory() as td:

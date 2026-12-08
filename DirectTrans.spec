@@ -25,7 +25,7 @@ a = Analysis(
         'pythoncom', 'win32com.client', 'pywintypes',
         'keyboard', 'shiboken6',
         'selection_util', 'input_util', 'clipboard_util', 'font_mapper',
-        'process_util', 'subprocess_util', 'feedback_util', 'autostart_util',
+        'process_util', 'subprocess_util', 'feedback_util', 'autostart_util', 'launch_health',
         'win32_foreground', 'win32_startup_splash',
         'popup_window', 'settings_window',
         'ui.qt.dispatch', 'ui.qt.theme', 'ui.qt.updater_dialog',

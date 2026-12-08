@@ -14,58 +14,52 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
-import hashlib
-import json
+from datetime import datetime, timezone
 import logging
 import os
 import sys
-import time
 import uuid
-from datetime import datetime, timezone
 
 from config import run_config_migration_hook
+from launch_health import (
+    APP_PROTOCOL,
+    CONFIG_SCHEMA,
+    CRASH_ROLLBACK_THRESHOLD,
+    DEFAULT_APPLY_MUTEX,
+    DEFAULT_MUTATION_MUTEX as DEFAULT_MUTEX_MUTATION,
+    LAUNCHER_PROTOCOL,
+    acquire_named_mutex,
+    add_quarantine_entry,
+    close_win32_handle,
+    compute_sha256,
+    compute_sha256_from_handle,
+    evaluate_generation_health,
+    get_final_path,
+    get_final_path_from_handle,
+    get_own_process_identity,
+    is_generation_healthy_confirmed,
+    open_read_locked_file,
+    prune_launch_history,
+    read_json_object,
+    release_and_close_mutex,
+    resolve_data_dir,
+    update_state_bulletin,
+    utc_now_iso as _utc_now_iso,
+    write_json_atomic,
+)
 
-APP_PROTOCOL = 1
-LAUNCHER_PROTOCOL = 1
-CONFIG_SCHEMA = 1
-
-DEFAULT_APPLY_MUTEX = r"Local\DirectTransApplyMutex"
-DEFAULT_MUTEX_MUTATION = r"Local\DirectTransMutationMutex"
 DEFAULT_MUTEX_TIMEOUT_MS = 3000
 
-WAIT_OBJECT_0 = 0x00000000
-WAIT_ABANDONED = 0x00000080
-WAIT_TIMEOUT = 0x00000102
-WAIT_FAILED = 0xFFFFFFFF
-
-GENERIC_READ = 0x80000000
-FILE_SHARE_READ = 0x00000001
-FILE_SHARE_WRITE = 0x00000002
-FILE_SHARE_DELETE = 0x00000004
-OPEN_EXISTING = 3
-FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+FILE_TYPE_UNKNOWN = 0x0000
 INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
+STD_OUTPUT_HANDLE = -11
+STD_ERROR_HANDLE = -12
 
-MOVEFILE_REPLACE_EXISTING = 0x00000001
-MOVEFILE_WRITE_THROUGH = 0x00000008
-
-PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 DETACHED_PROCESS = 0x00000008
 CREATE_UNICODE_ENVIRONMENT = 0x00000400
 
-STD_OUTPUT_HANDLE = -11
-STD_ERROR_HANDLE = -12
-FILE_TYPE_UNKNOWN = 0x0000
-
 _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-
-
-class FILETIME(ctypes.Structure):
-    _fields_ = [
-        ("dwLowDateTime", wintypes.DWORD),
-        ("dwHighDateTime", wintypes.DWORD),
-    ]
 
 
 class STARTUPINFOW(ctypes.Structure):
@@ -100,45 +94,6 @@ class PROCESS_INFORMATION(ctypes.Structure):
     ]
 
 
-_kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
-_kernel32.CreateMutexW.restype = wintypes.HANDLE
-_kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-_kernel32.WaitForSingleObject.restype = wintypes.DWORD
-_kernel32.ReleaseMutex.argtypes = [wintypes.HANDLE]
-_kernel32.ReleaseMutex.restype = wintypes.BOOL
-_kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-_kernel32.CloseHandle.restype = wintypes.BOOL
-_kernel32.GetCurrentProcessId.argtypes = []
-_kernel32.GetCurrentProcessId.restype = wintypes.DWORD
-_kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-_kernel32.OpenProcess.restype = wintypes.HANDLE
-_kernel32.GetProcessTimes.argtypes = [
-    wintypes.HANDLE,
-    ctypes.POINTER(FILETIME),
-    ctypes.POINTER(FILETIME),
-    ctypes.POINTER(FILETIME),
-    ctypes.POINTER(FILETIME),
-]
-_kernel32.GetProcessTimes.restype = wintypes.BOOL
-_kernel32.CreateFileW.argtypes = [
-    wintypes.LPCWSTR,
-    wintypes.DWORD,
-    wintypes.DWORD,
-    wintypes.LPVOID,
-    wintypes.DWORD,
-    wintypes.DWORD,
-    wintypes.HANDLE,
-]
-_kernel32.CreateFileW.restype = wintypes.HANDLE
-_kernel32.GetFinalPathNameByHandleW.argtypes = [
-    wintypes.HANDLE,
-    wintypes.LPWSTR,
-    wintypes.DWORD,
-    wintypes.DWORD,
-]
-_kernel32.GetFinalPathNameByHandleW.restype = wintypes.DWORD
-_kernel32.MoveFileExW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
-_kernel32.MoveFileExW.restype = wintypes.BOOL
 _kernel32.CreateProcessW.argtypes = [
     wintypes.LPCWSTR,
     wintypes.LPWSTR,
@@ -152,23 +107,12 @@ _kernel32.CreateProcessW.argtypes = [
     ctypes.POINTER(PROCESS_INFORMATION),
 ]
 _kernel32.CreateProcessW.restype = wintypes.BOOL
+_kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+_kernel32.CloseHandle.restype = wintypes.BOOL
 _kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
 _kernel32.GetStdHandle.restype = wintypes.HANDLE
 _kernel32.GetFileType.argtypes = [wintypes.HANDLE]
 _kernel32.GetFileType.restype = wintypes.DWORD
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def resolve_data_dir() -> str:
-    local_appdata = (
-        os.environ.get("LOCALAPPDATA")
-        or os.environ.get("APPDATA")
-        or os.path.expanduser("~")
-    )
-    return os.path.join(local_appdata, "DirectTrans")
 
 
 def resolve_install_root(argv: list[str] | None = None) -> tuple[str, list[str]]:
@@ -222,122 +166,29 @@ def _setup_logger(data_dir: str) -> logging.Logger:
     return logger
 
 
-def acquire_named_mutex(name: str, timeout_ms: int) -> tuple[int | None, int]:
-    """Create/open named mutex and wait up to timeout_ms. Returns (handle_or_None, wait_result)."""
-    handle = _kernel32.CreateMutexW(None, False, name)
-    if not handle:
-        return None, WAIT_FAILED
-    wait_res = _kernel32.WaitForSingleObject(handle, timeout_ms)
-    if wait_res in (WAIT_OBJECT_0, WAIT_ABANDONED):
-        return int(handle), int(wait_res)
-    _kernel32.CloseHandle(handle)
-    return None, int(wait_res)
+def _close_held_handles(info: dict | None) -> None:
+    if not info:
+        return
+    handles = info.pop("_held_handles", None)
+    if handles:
+        for h in handles:
+            close_win32_handle(h)
 
 
-def release_and_close_mutex(handle: int | None) -> None:
-    if handle:
-        try:
-            _kernel32.ReleaseMutex(wintypes.HANDLE(handle))
-        finally:
-            _kernel32.CloseHandle(wintypes.HANDLE(handle))
+def verify_generation(
+    install_root: str,
+    generation: str,
+    expected_current: dict | None = None,
+    *,
+    hold_handles: bool = False,
+) -> tuple[bool, str, dict | None]:
+    """Verify generation dir, manifest, protocol/schema, handle containment, and SHA256.
 
-
-def get_own_process_identity() -> tuple[int, str]:
-    pid = int(_kernel32.GetCurrentProcessId())
-    ctime_str = "0:0"
-    h_proc = _kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-    if h_proc:
-        try:
-            ct, et, kt, ut = FILETIME(), FILETIME(), FILETIME(), FILETIME()
-            if _kernel32.GetProcessTimes(
-                h_proc, ctypes.byref(ct), ctypes.byref(et), ctypes.byref(kt), ctypes.byref(ut)
-            ):
-                ctime_str = f"{ct.dwHighDateTime}:{ct.dwLowDateTime}"
-        finally:
-            _kernel32.CloseHandle(h_proc)
-    return pid, ctime_str
-
-
-def get_final_path(path: str) -> str | None:
-    """Resolve real path via CreateFileW + GetFinalPathNameByHandleW."""
-    h_file = _kernel32.CreateFileW(
-        path,
-        GENERIC_READ,
-        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        None,
-        OPEN_EXISTING,
-        FILE_FLAG_BACKUP_SEMANTICS,
-        None,
-    )
-    if not h_file or h_file == INVALID_HANDLE_VALUE:
-        return None
-    try:
-        buf = ctypes.create_unicode_buffer(1024)
-        length = _kernel32.GetFinalPathNameByHandleW(h_file, buf, 1024, 0)
-        if length == 0:
-            return None
-        if length >= 1024:
-            buf = ctypes.create_unicode_buffer(length + 2)
-            length = _kernel32.GetFinalPathNameByHandleW(h_file, buf, length + 2, 0)
-            if length == 0:
-                return None
-        final_p = buf.value
-        if final_p.startswith("\\\\?\\UNC\\"):
-            final_p = "\\\\" + final_p[8:]
-        elif final_p.startswith("\\\\?\\"):
-            final_p = final_p[4:]
-        return final_p
-    finally:
-        _kernel32.CloseHandle(h_file)
-
-
-def compute_sha256(file_path: str) -> str:
-    h = hashlib.sha256()
-    with open(file_path, "rb") as f:
-        while True:
-            chunk = f.read(65536)
-            if not chunk:
-                break
-            h.update(chunk)
-    return h.hexdigest().lower()
-
-
-def write_json_atomic(target_path: str, data: dict) -> None:
-    parent = os.path.dirname(os.path.abspath(target_path))
-    os.makedirs(parent, exist_ok=True)
-    tmp_path = f"{target_path}.{uuid.uuid4().hex[:8]}.new"
-    payload = json.dumps(data, indent=2, ensure_ascii=False)
-    try:
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            f.write(payload)
-            f.flush()
-            os.fsync(f.fileno())
-        if not _kernel32.MoveFileExW(
-            tmp_path, target_path, MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH
-        ):
-            os.replace(tmp_path, target_path)
-    except Exception:
-        if os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
-        raise
-
-
-def read_json_object(path: str) -> dict | None:
-    if not os.path.isfile(path):
-        return None
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else None
-    except Exception:
-        return None
-
-
-def verify_generation(install_root: str, generation: str, expected_current: dict | None = None) -> tuple[bool, str, dict | None]:
-    """Verify generation dir, manifest, protocol/schema, handle containment, and SHA256."""
+    Opens DirectTrans.exe and dtlauncher.exe with FILE_SHARE_READ only (no write/delete share)
+    and verifies final path + SHA256 directly on the open handles to prevent TOCTOU swaps.
+    When hold_handles=True, keeps the read-locked handles open in info["_held_handles"] until
+    the caller closes them after CreateProcessW.
+    """
     if not generation or any(c in generation for c in ("/", "\\", "..")):
         return False, "invalid_generation_name", None
 
@@ -370,57 +221,77 @@ def verify_generation(install_root: str, generation: str, expected_current: dict
             return False, "current_protocol_mismatch", None
 
     final_gen = get_final_path(gen_dir)
-    final_app = get_final_path(app_exe)
-    final_launcher = get_final_path(launcher_exe)
-    if not final_gen or not final_app or not final_launcher:
+    if not final_gen:
         return False, "containment_handle_failed", None
 
-    prefix = os.path.normcase(final_gen.rstrip("\\/") + os.sep)
-    if not os.path.normcase(final_app).startswith(prefix) or not os.path.normcase(final_launcher).startswith(prefix):
-        return False, "containment_failed", None
+    h_app = open_read_locked_file(app_exe)
+    h_launcher = open_read_locked_file(launcher_exe)
+    keep_handles = False
+    try:
+        if not h_app or not h_launcher:
+            return False, "containment_handle_failed", None
 
-    real_app_sha = compute_sha256(final_app)
-    real_launcher_sha = compute_sha256(final_launcher)
-    if real_app_sha != str(manifest.get("app_sha256", "")).lower():
-        return False, "manifest_app_hash_mismatch", None
-    if real_launcher_sha != str(manifest.get("launcher_sha256", "")).lower():
-        return False, "manifest_launcher_hash_mismatch", None
+        final_app = get_final_path_from_handle(h_app)
+        final_launcher = get_final_path_from_handle(h_launcher)
+        if not final_app or not final_launcher:
+            return False, "containment_handle_failed", None
 
-    if expected_current is not None:
-        if real_app_sha != str(expected_current.get("app_sha256", "")).lower():
-            return False, "current_app_hash_mismatch", None
-        cur_l_sha = str(expected_current.get("launcher_sha256", "")).lower()
-        if cur_l_sha and real_launcher_sha != cur_l_sha:
-            return False, "current_launcher_hash_mismatch", None
+        prefix = os.path.normcase(final_gen.rstrip("\\/") + os.sep)
+        if not os.path.normcase(final_app).startswith(prefix) or not os.path.normcase(final_launcher).startswith(prefix):
+            return False, "containment_failed", None
 
-    info = {
-        "generation": generation,
-        "version": str(manifest.get("version", "")),
-        "app_sha256": real_app_sha,
-        "launcher_sha256": real_launcher_sha,
-        "app_exe": final_app,
-        "launcher_exe": final_launcher,
-    }
-    return True, "ok", info
+        real_app_sha = compute_sha256_from_handle(h_app)
+        real_launcher_sha = compute_sha256_from_handle(h_launcher)
+        if real_app_sha != str(manifest.get("app_sha256", "")).lower():
+            return False, "manifest_app_hash_mismatch", None
+        if real_launcher_sha != str(manifest.get("launcher_sha256", "")).lower():
+            return False, "manifest_launcher_hash_mismatch", None
+
+        if expected_current is not None:
+            if real_app_sha != str(expected_current.get("app_sha256", "")).lower():
+                return False, "current_app_hash_mismatch", None
+            cur_l_sha = str(expected_current.get("launcher_sha256", "")).lower()
+            if cur_l_sha and real_launcher_sha != cur_l_sha:
+                return False, "current_launcher_hash_mismatch", None
+
+        info = {
+            "generation": generation,
+            "version": str(manifest.get("version", "")),
+            "app_sha256": real_app_sha,
+            "launcher_sha256": real_launcher_sha,
+            "app_exe": final_app,
+            "launcher_exe": final_launcher,
+        }
+        if hold_handles:
+            info["_held_handles"] = (h_app, h_launcher)
+            keep_handles = True
+        return True, "ok", info
+    finally:
+        if not keep_handles:
+            close_win32_handle(h_app)
+            close_win32_handle(h_launcher)
 
 
-def _supersede_orphan_attempts(updates_dir: str, pid: int, ctime: str, reason: str, logger: logging.Logger) -> None:
+def _supersede_orphan_attempts(updates_dir: str, pid: int, ctime: str, reason: str, logger: logging.Logger) -> int:
     attempts_dir = os.path.join(updates_dir, "attempts")
+    max_epoch = 0
     if not os.path.isdir(attempts_dir):
-        return
+        return max_epoch
     try:
         entries = os.listdir(attempts_dir)
     except OSError:
-        return
+        return max_epoch
     for nonce in entries:
         attempt_dir = os.path.join(attempts_dir, nonce)
         if not os.path.isdir(attempt_dir):
             continue
+        intent = read_json_object(os.path.join(attempt_dir, "intent.json")) or {}
+        epoch = intent.get("epoch", -1)
+        if isinstance(epoch, int) and epoch > max_epoch:
+            max_epoch = epoch
         outcome_path = os.path.join(attempt_dir, "outcome.json")
         if os.path.exists(outcome_path):
             continue
-        intent = read_json_object(os.path.join(attempt_dir, "intent.json")) or {}
-        epoch = intent.get("epoch", -1)
         try:
             write_json_atomic(
                 outcome_path,
@@ -437,9 +308,29 @@ def _supersede_orphan_attempts(updates_dir: str, pid: int, ctime: str, reason: s
             logger.info("Superseded orphan attempt nonce=%s reason=%s", nonce, reason)
         except Exception as exc:
             logger.warning("Failed superseding orphan attempt %s: %s", nonce, exc)
+    return max_epoch
 
 
-def _restore_previous_generation(install_root: str, current_data: dict | None, logger: logging.Logger) -> tuple[bool, dict | None]:
+def _protocols_match_current(prev_manifest: dict, current_data: dict | None) -> bool:
+    """Enforce Contract §8: auto-rollback only when app_protocol, launcher_protocol, config_schema match current."""
+    if not current_data:
+        return True
+    for key in ("app_protocol", "launcher_protocol", "config_schema"):
+        cur_val = current_data.get(key)
+        if cur_val is not None and prev_manifest.get(key) != cur_val:
+            return False
+    return True
+
+
+def _restore_previous_generation(
+    install_root: str,
+    current_data: dict | None,
+    logger: logging.Logger,
+    *,
+    updates_dir: str | None = None,
+    reason: str = "rollback",
+    hold_handles: bool = False,
+) -> tuple[bool, dict | None]:
     if not current_data:
         return False, None
     prev_gen = str(current_data.get("previous_generation", "") or "").strip()
@@ -447,9 +338,19 @@ def _restore_previous_generation(install_root: str, current_data: dict | None, l
     if not prev_gen or prev_gen == cur_gen:
         return False, None
 
-    ok, reason, info = verify_generation(install_root, prev_gen, expected_current=None)
+    ok, v_reason, info = verify_generation(install_root, prev_gen, expected_current=None, hold_handles=hold_handles)
     if not ok or info is None:
-        logger.error("Cannot restore previous_generation=%s: %s", prev_gen, reason)
+        logger.error("Cannot restore previous_generation=%s: %s", prev_gen, v_reason)
+        return False, None
+
+    prev_manifest = read_json_object(os.path.join(install_root, "generations", prev_gen, "manifest.json")) or {}
+    if not _protocols_match_current(prev_manifest, current_data):
+        _close_held_handles(info)
+        logger.error(
+            "Refusing auto-rollback from %s to %s: protocol/config_schema mismatch (cross-major)",
+            cur_gen,
+            prev_gen,
+        )
         return False, None
 
     new_current = {
@@ -460,14 +361,79 @@ def _restore_previous_generation(install_root: str, current_data: dict | None, l
         "nonce": "launcher_rollback",
         "app_sha256": info["app_sha256"],
         "launcher_sha256": info["launcher_sha256"],
-        "app_protocol": APP_PROTOCOL,
-        "launcher_protocol": LAUNCHER_PROTOCOL,
-        "config_schema": CONFIG_SCHEMA,
+        "app_protocol": int(prev_manifest.get("app_protocol", APP_PROTOCOL)),
+        "launcher_protocol": int(prev_manifest.get("launcher_protocol", LAUNCHER_PROTOCOL)),
+        "config_schema": int(prev_manifest.get("config_schema", CONFIG_SCHEMA)),
         "installed_at": _utc_now_iso(),
     }
     write_json_atomic(os.path.join(install_root, "current.json"), new_current)
-    logger.warning("Rolled back current.json from %s to previous_generation=%s", cur_gen, prev_gen)
+    logger.warning("Rolled back current.json from %s to previous_generation=%s (%s)", cur_gen, prev_gen, reason)
+
+    if updates_dir:
+        bad_ver = str(current_data.get("version", "") or "")
+        bad_app_sha = str(current_data.get("app_sha256", "") or "")
+        if bad_ver or bad_app_sha:
+            add_quarantine_entry(
+                updates_dir,
+                version=bad_ver,
+                generation=cur_gen,
+                app_sha256=bad_app_sha,
+                reason=reason,
+            )
+        update_state_bulletin(
+            updates_dir,
+            {
+                "state": "rolled_back",
+                "last_error": "apply_failed" if reason != "rollback_failed" else "rollback_failed",
+                "apply_on_next_start": False,
+                "ready_version": "",
+                "rolled_back_from": bad_ver,
+                "current_version": info["version"],
+            },
+        )
     return True, info
+
+
+def _write_fenced_active_tombstone(
+    active_path: str,
+    *,
+    epoch: int,
+    decision: str,
+    reason: str,
+) -> None:
+    now_iso = _utc_now_iso()
+    write_json_atomic(
+        active_path,
+        {
+            "schema": 1,
+            "epoch": max(0, int(epoch)),
+            "nonce": f"fence-{uuid.uuid4().hex[:8]}",
+            "target_version": "",
+            "status": "terminal",
+            "created_at": now_iso,
+            "updated_at": now_iso,
+            "terminal": {"decision": decision, "reason": reason, "at": now_iso},
+        },
+    )
+
+
+def _promote_previous_if_healthy(
+    install_root: str,
+    updates_dir: str,
+    current_data: dict | None,
+    target_gen: str,
+) -> str:
+    """Promote current generation to previous_generation ONLY if healthy-confirmed."""
+    if not current_data:
+        return ""
+    cur_gen = str(current_data.get("generation", "") or "")
+    old_prev = str(current_data.get("previous_generation", "") or "")
+    if not cur_gen or cur_gen == target_gen:
+        return old_prev
+    cur_app_sha = str(current_data.get("app_sha256", "") or "")
+    if is_generation_healthy_confirmed(install_root, updates_dir, cur_gen, cur_app_sha):
+        return cur_gen
+    return old_prev
 
 
 def _reconcile_active_attempt(
@@ -480,7 +446,15 @@ def _reconcile_active_attempt(
 ) -> tuple[bool, str]:
     """Reconcile updates/active.json under A+M. Returns (safe_to_launch, reason)."""
     if not os.path.exists(active_path):
-        return True, "none"
+        logger.info("active.json missing; fencing orphan attempts and writing tombstone under A+M")
+        max_epoch = _supersede_orphan_attempts(updates_dir, pid, ctime, "active_missing", logger)
+        _write_fenced_active_tombstone(
+            active_path,
+            epoch=max_epoch,
+            decision="active_missing_fenced",
+            reason="active_missing",
+        )
+        return True, "active_missing_fenced"
 
     active = read_json_object(active_path)
     valid_active = (
@@ -494,13 +468,19 @@ def _reconcile_active_attempt(
     )
     if not valid_active:
         logger.error("active.json corrupt/invalid; fencing orphan attempts under A+M")
-        _supersede_orphan_attempts(updates_dir, pid, ctime, "active_corrupt", logger)
+        max_epoch = _supersede_orphan_attempts(updates_dir, pid, ctime, "active_corrupt", logger)
         ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         backup = os.path.join(updates_dir, f"active.json.corrupt-{ts}.bak")
         try:
             os.replace(active_path, backup)
         except OSError:
             pass
+        _write_fenced_active_tombstone(
+            active_path,
+            epoch=max_epoch,
+            decision="active_corrupt_fenced",
+            reason="active_corrupt",
+        )
         return True, "active_corrupt_fenced"
 
     status = active["status"]
@@ -519,6 +499,7 @@ def _reconcile_active_attempt(
 
     decision = "failed"
     reason = "unknown_interrupted"
+    clear_pending = True
 
     if result is not None:
         res_valid = (
@@ -537,9 +518,7 @@ def _reconcile_active_attempt(
                 ok, v_reason, info = verify_generation(install_root, target_gen, expected_current=None)
                 if ok and info and info["app_sha256"] == str(after.get("app_sha256", "")).lower():
                     if not current_data or current_data.get("generation") != target_gen:
-                        prev = ""
-                        if current_data and current_data.get("generation") != target_gen:
-                            prev = str(current_data.get("previous_generation", "") or "")
+                        prev = _promote_previous_if_healthy(install_root, updates_dir, current_data, target_gen)
                         write_json_atomic(
                             current_path,
                             {
@@ -559,7 +538,13 @@ def _reconcile_active_attempt(
                     decision = "success"
                     reason = "reconciled_done"
                 else:
-                    restored, _ = _restore_previous_generation(install_root, current_data, logger)
+                    restored, _ = _restore_previous_generation(
+                        install_root,
+                        current_data,
+                        logger,
+                        updates_dir=updates_dir,
+                        reason=f"done_verify_failed:{v_reason}",
+                    )
                     decision = "restored_previous" if restored else "failed"
                     reason = f"done_verify_failed:{v_reason}"
             elif phase == "started":
@@ -569,7 +554,7 @@ def _reconcile_active_attempt(
                 exp_app = str(expected_hashes.get("app", "") or "").lower()
                 if ok_new and info_new and (not exp_app or info_new["app_sha256"] == exp_app):
                     if not current_data or current_data.get("generation") != target_gen:
-                        prev = str((current_data or {}).get("generation", "") or "") if current_data else ""
+                        prev = _promote_previous_if_healthy(install_root, updates_dir, current_data, target_gen)
                         write_json_atomic(
                             current_path,
                             {
@@ -594,8 +579,15 @@ def _reconcile_active_attempt(
                     if ok_cur:
                         decision = "failed"
                         reason = "interrupted_before_commit"
+                        clear_pending = False
                     else:
-                        restored, _ = _restore_previous_generation(install_root, current_data, logger)
+                        restored, _ = _restore_previous_generation(
+                            install_root,
+                            current_data,
+                            logger,
+                            updates_dir=updates_dir,
+                            reason="interrupted_mixed_restored",
+                        )
                         decision = "restored_previous" if restored else "failed"
                         reason = "interrupted_mixed_restored"
             elif phase == "aborted":
@@ -615,7 +607,13 @@ def _reconcile_active_attempt(
                 decision = "unknown_interrupted"
                 reason = "no_result_current_intact"
             else:
-                restored, _ = _restore_previous_generation(install_root, current_data, logger)
+                restored, _ = _restore_previous_generation(
+                    install_root,
+                    current_data,
+                    logger,
+                    updates_dir=updates_dir,
+                    reason="no_result_restored",
+                )
                 decision = "restored_previous" if restored else "unknown_interrupted"
                 reason = "no_result_restored" if restored else "no_result_current_broken"
 
@@ -636,6 +634,15 @@ def _reconcile_active_attempt(
     active["updated_at"] = now_iso
     active["terminal"] = {"decision": decision, "reason": reason, "at": now_iso}
     write_json_atomic(active_path, active)
+    if clear_pending:
+        state_patch = {"apply_on_next_start": False}
+        if decision == "success":
+            state_patch.update({"state": "idle", "last_error": "", "ready_version": ""})
+        elif decision == "restored_previous":
+            state_patch.update({"state": "rolled_back", "last_error": "apply_failed", "ready_version": ""})
+        elif decision == "failed":
+            state_patch.update({"state": "failed", "last_error": "apply_failed", "ready_version": ""})
+        update_state_bulletin(updates_dir, state_patch)
     logger.info("Reconciled active attempt nonce=%s epoch=%s -> %s (%s)", nonce, epoch, decision, reason)
     return True, f"reconciled_{decision}"
 
@@ -764,6 +771,7 @@ def run_launcher(argv: list[str] | None = None) -> int:
         return 10
 
     h_m = None
+    info = None
     try:
         h_m, wait_m = acquire_named_mutex(mutation_mutex_name, timeout_ms)
         if not h_m:
@@ -794,10 +802,17 @@ def run_launcher(argv: list[str] | None = None) -> int:
             return 12
 
         gen = str(current_data.get("generation", "") or "").strip()
-        ok, v_reason, info = verify_generation(install_root, gen, expected_current=current_data)
+        ok, v_reason, info = verify_generation(install_root, gen, expected_current=current_data, hold_handles=True)
         if not ok or info is None:
             logger.error("Current generation verification failed (%s: %s); trying previous_generation", gen, v_reason)
-            restored, prev_info = _restore_previous_generation(install_root, current_data, logger)
+            restored, prev_info = _restore_previous_generation(
+                install_root,
+                current_data,
+                logger,
+                updates_dir=updates_dir,
+                reason=f"verify_failed:{v_reason}",
+                hold_handles=True,
+            )
             if not restored or prev_info is None:
                 logger.error("gate_decision=blocked_recovery_failed gen=%s reason=%s", gen, v_reason)
                 _show_error_dialog(
@@ -807,6 +822,39 @@ def run_launcher(argv: list[str] | None = None) -> int:
                 )
                 return 13
             info = prev_info
+        else:
+            # Evaluate per-nonce launch health for current generation and trigger B11 auto-rollback at threshold 3
+            health = evaluate_generation_health(updates_dir, gen, app_sha256=info["app_sha256"])
+            if (
+                health["crash_count"] >= CRASH_ROLLBACK_THRESHOLD
+                or health["launch_failure_count"] >= CRASH_ROLLBACK_THRESHOLD
+            ):
+                rb_reason = (
+                    "crash_threshold"
+                    if health["crash_count"] >= CRASH_ROLLBACK_THRESHOLD
+                    else "launch_failure_threshold"
+                )
+                logger.error(
+                    "Generation %s hit health threshold (crashes=%d, launch_failures=%d); attempting auto-rollback",
+                    gen,
+                    health["crash_count"],
+                    health["launch_failure_count"],
+                )
+                restored, prev_info = _restore_previous_generation(
+                    install_root,
+                    current_data,
+                    logger,
+                    updates_dir=updates_dir,
+                    reason=rb_reason,
+                    hold_handles=True,
+                )
+                if restored and prev_info is not None:
+                    _close_held_handles(info)
+                    info = prev_info
+                else:
+                    logger.warning("Auto-rollback unavailable for %s (no compatible previous_generation)", gen)
+
+        prune_launch_history(updates_dir, current_generation=info["generation"])
 
         _run_config_migration(logger)
 
@@ -835,6 +883,7 @@ def run_launcher(argv: list[str] | None = None) -> int:
         spawn_ok, child_pid, spawn_err = spawn_app_nonblocking(
             info["app_exe"], forwarded_args, os.path.dirname(info["app_exe"]), extra_env
         )
+        _close_held_handles(info)
         if not spawn_ok:
             logger.error("gate_decision=spawn_failed err=%s app=%s", spawn_err, info["app_exe"])
             _show_error_dialog(
@@ -852,6 +901,7 @@ def run_launcher(argv: list[str] | None = None) -> int:
         )
         return 0
     finally:
+        _close_held_handles(info)
         # Strict reverse release order: M -> A
         if h_m:
             release_and_close_mutex(h_m)

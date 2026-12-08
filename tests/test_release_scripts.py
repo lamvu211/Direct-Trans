@@ -100,6 +100,11 @@ class TestReleaseScriptsAndIss(unittest.TestCase):
         self.assertIn(r"{localappdata}\Programs\DirectTrans", iss_text)
         self.assertNotIn("HKEY_LOCAL_MACHINE", iss_text)
         self.assertNotIn("HKLM", iss_text)
+        self.assertIn("CheckIntentExpectedHashes", iss_text)
+        self.assertIn("RetryMs < 60000", iss_text)
+        self.assertIn("CloseRunningAppForUninstall", iss_text)
+        self.assertIn("Removed stale HKCU Run autostart", iss_text)
+        self.assertIn("AcquireNamedMutex(MUTEX_A_NAME", iss_text)
 
         code_idx = iss_text.index("[Code]")
         code_body = iss_text[code_idx + len("[Code]") :]
