@@ -1,0 +1,15 @@
+{
+  "id": "multiline_blank_paragraph",
+  "source_text": "Line one\n\nLine two",
+  "parser": "openai_chat",
+  "preserve_excel": false,
+  "mock_response": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "message": { "content": "Dòng một\nDòng hai" }
+      }
+    ]
+  },
+  "expected_l5_lines": ["Dòng một", "", "Dòng hai"]
+}

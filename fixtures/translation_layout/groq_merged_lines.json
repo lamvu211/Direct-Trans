@@ -1,0 +1,18 @@
+{
+  "id": "groq_merged_lines",
+  "source_text": "The product launch is scheduled for next Monday.\nAll marketing materials must be finalized by Friday.\nThe engineering team will deploy version 2.0 on Wednesday.\nCustomer support should prepare updated FAQ documents.\nExecutive leadership expects a summary report by end of week.",
+  "parser": "openai_chat",
+  "preserve_excel": false,
+  "mock_response": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "message": {
+          "content": "Buổi ra mắt sản phẩm dự kiến diễn ra vào thứ Hai tới. Tất cả tài liệu tiếp thị phải hoàn thiện trước thứ Sáu. Nhóm kỹ thuật sẽ triển khai phiên bản 2.0 vào thứ Tư. Bộ phận hỗ trợ khách hàng nên chuẩn bị tài liệu FAQ cập nhật. Ban lãnh đạo mong đợi báo cáo tóm tắt vào cuối tuần."
+        }
+      }
+    ]
+  },
+  "expected_l5_line_count": 5,
+  "expect_all_lines_nonempty": true
+}

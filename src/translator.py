@@ -21,6 +21,15 @@ from constants import (
     PROVIDERS_NEED_API_KEY,
 )
 from provider_registry import get_provider_spec, providers_needing_api_key
+from translation.parsed import (
+    ParsedTranslation,
+    clean_parsed,
+    parse_anthropic_messages,
+    parse_gemini_response,
+    parse_openai_chat_completion,
+    parse_simple_text,
+    require_non_empty,
+)
 from ui.i18n import provider_display_name
 
 
@@ -128,88 +137,27 @@ def clean_model_output(text: str) -> str:
     return _strip_text_wrapper_tags(result)
 
 
-def _extract_gemini_text(data: dict) -> str:
-    feedback = data.get("promptFeedback") or {}
-    block_reason = feedback.get("blockReason")
-    if block_reason:
-        raise TranslationError(
-            "Gemini refused this text (content may not be allowed). "
-            "Try a shorter selection or another provider.",
-            code="BLOCKED",
-        )
-
-    candidates = data.get("candidates") or []
-    if not candidates:
-        raise TranslationError(
-            "Gemini did not return a translation (empty or blocked response).",
-            code="BLOCKED",
-        )
-
-    candidate = candidates[0]
-    finish = (candidate.get("finishReason") or "").upper()
-    if finish in ("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT"):
-        raise TranslationError(
-            f"Gemini could not translate this text (blocked: {finish}). "
-            "Try different wording or another provider.",
-            code="BLOCKED",
-        )
-
-    content = candidate.get("content") or {}
-    parts = content.get("parts") or []
-    chunks = [
-        part.get("text", "")
-        for part in parts
-        if isinstance(part, dict) and part.get("text")
-    ]
-    if not chunks:
-        raise TranslationError("Gemini returned an empty translation.")
-    return "".join(chunks).strip()
-
-
-def _extract_chat_completion_text(
-    data: dict,
-    provider_label: str,
-    *,
-    ignore_reasoning_content: bool = False,
-) -> str:
-    choices = data.get("choices") or []
-    if not choices:
-        raise TranslationError(f"{provider_label} did not return a translation.")
-
-    choice = choices[0]
-    finish = (choice.get("finish_reason") or "").lower()
-    if finish == "content_filter":
+def _finalize_parsed(parsed: ParsedTranslation, provider_label: str) -> ParsedTranslation:
+    parsed = clean_parsed(parsed)
+    if parsed.meta.blocked:
+        finish = parsed.meta.finish_reason or "blocked"
+        if provider_label.lower().startswith("gemini"):
+            if finish in ("blocked", "") and not parsed.meta.finish_reason:
+                raise TranslationError(
+                    "Gemini refused this text (content may not be allowed). "
+                    "Try a shorter selection or another provider.",
+                    code="BLOCKED",
+                )
+            raise TranslationError(
+                f"Gemini could not translate this text (blocked: {finish}). "
+                "Try different wording or another provider.",
+                code="BLOCKED",
+            )
         raise TranslationError(
             f"{provider_label} blocked this text. Try different wording or another provider.",
             code="BLOCKED",
         )
-
-    message = choice.get("message") or {}
-    content = (message.get("content") or "").strip()
-    if ignore_reasoning_content:
-        message.get("reasoning_content")  # intentionally discarded (DeepSeek)
-    if not content:
-        model_hint = ""
-        if finish in ("length", "max_tokens"):
-            model_hint = " Response may be truncated; try a shorter selection."
-        raise TranslationError(
-            f"{provider_label} returned an empty translation.{model_hint} "
-            "Check the model name in Settings or use Load models.",
-            code="PARSE",
-        )
-    return content
-
-
-def _extract_anthropic_text(data: dict, provider_label: str) -> str:
-    blocks = data.get("content") or []
-    chunks = [
-        block.get("text", "")
-        for block in blocks
-        if isinstance(block, dict) and block.get("type") == "text" and block.get("text")
-    ]
-    if not chunks:
-        raise TranslationError(f"{provider_label} returned an empty translation.")
-    return "".join(chunks).strip()
+    return require_non_empty(parsed, provider_label)
 
 
 def format_model_unavailable_error(provider_label: str, status_code: int, detail: str = "") -> str:
@@ -226,11 +174,16 @@ def format_model_unavailable_error(provider_label: str, status_code: int, detail
 class TranslationResult:
     text: str
     provider: str
+    truncated: bool = False
+    layout_mismatch: bool = False
+    warnings: tuple[str, ...] = ()
 
 
 class TranslationBackend(ABC):
     @abstractmethod
-    def translate(self, text: str, target_lang_name: str, target_lang_code: str, **kwargs) -> str:
+    def translate(
+        self, text: str, target_lang_name: str, target_lang_code: str, **kwargs
+    ) -> ParsedTranslation:
         """Translate text to target_lang. Raise TranslationError on failure."""
         pass
 
@@ -423,7 +376,9 @@ def _model_supports_reasoning_effort(model: str) -> bool:
 
 
 class GeminiTranslator(BaseHTTPTranslator):
-    def translate(self, text: str, target_lang_name: str, target_lang_code: str, **kwargs) -> str:
+    def translate(
+        self, text: str, target_lang_name: str, target_lang_code: str, **kwargs
+    ) -> ParsedTranslation:
         api_key = kwargs.get('api_key', '')
         model = kwargs.get('model', DEFAULT_GEMINI_MODEL)
         if not api_key:
@@ -455,7 +410,7 @@ class GeminiTranslator(BaseHTTPTranslator):
                 json_payload=payload,
                 timeout=self._http_timeout(kwargs),
             )
-            return _extract_gemini_text(data)
+            return _finalize_parsed(parse_gemini_response(data), "Gemini")
         except TranslationError:
             raise
         except (KeyError, IndexError, TypeError) as e:
@@ -463,7 +418,9 @@ class GeminiTranslator(BaseHTTPTranslator):
 
 
 class GroqTranslator(BaseHTTPTranslator):
-    def translate(self, text: str, target_lang_name: str, target_lang_code: str, **kwargs) -> str:
+    def translate(
+        self, text: str, target_lang_name: str, target_lang_code: str, **kwargs
+    ) -> ParsedTranslation:
         api_key = kwargs.get('api_key', '')
         model = kwargs.get('model', 'openai/gpt-oss-120b')
         if not api_key:
@@ -495,7 +452,7 @@ class GroqTranslator(BaseHTTPTranslator):
                 json_payload=payload,
                 timeout=self._http_timeout(kwargs),
             )
-            return _extract_chat_completion_text(data, "Groq")
+            return _finalize_parsed(parse_openai_chat_completion(data, "Groq"), "Groq")
         except TranslationError:
             raise
         except (KeyError, IndexError, TypeError) as e:
@@ -503,7 +460,9 @@ class GroqTranslator(BaseHTTPTranslator):
 
 
 class NvidiaTranslator(BaseHTTPTranslator):
-    def translate(self, text: str, target_lang_name: str, target_lang_code: str, **kwargs) -> str:
+    def translate(
+        self, text: str, target_lang_name: str, target_lang_code: str, **kwargs
+    ) -> ParsedTranslation:
         api_key = kwargs.get("api_key", "")
         model = kwargs.get("model", NVIDIA_DEFAULT_MODEL)
         if not api_key:
@@ -534,7 +493,9 @@ class NvidiaTranslator(BaseHTTPTranslator):
                 json_payload=payload,
                 timeout=self._http_timeout(kwargs),
             )
-            return _extract_chat_completion_text(data, "NVIDIA NIM")
+            return _finalize_parsed(
+                parse_openai_chat_completion(data, "NVIDIA NIM"), "NVIDIA NIM"
+            )
         except TranslationError:
             raise
         except (KeyError, IndexError, TypeError) as e:
@@ -564,7 +525,9 @@ class OpenAIChatTranslator(BaseHTTPTranslator):
         self._ignore_reasoning_content = ignore_reasoning_content
         self._reasoning_effort_models = reasoning_effort_models
 
-    def translate(self, text: str, target_lang_name: str, target_lang_code: str, **kwargs) -> str:
+    def translate(
+        self, text: str, target_lang_name: str, target_lang_code: str, **kwargs
+    ) -> ParsedTranslation:
         api_key = kwargs.get("api_key", "")
         model = kwargs.get("model", self._default_model)
         if not api_key:
@@ -598,10 +561,13 @@ class OpenAIChatTranslator(BaseHTTPTranslator):
                 json_payload=payload,
                 timeout=self._http_timeout(kwargs),
             )
-            return _extract_chat_completion_text(
-                data,
+            return _finalize_parsed(
+                parse_openai_chat_completion(
+                    data,
+                    self._provider_label,
+                    ignore_reasoning_content=self._ignore_reasoning_content,
+                ),
                 self._provider_label,
-                ignore_reasoning_content=self._ignore_reasoning_content,
             )
         except TranslationError as e:
             if getattr(e, "code", None) in ("HTTP_400", "HTTP_404") and "model" in str(e).lower():
@@ -623,7 +589,9 @@ class AnthropicMessagesTranslator(BaseHTTPTranslator):
         self._messages_url = messages_url
         self._default_model = default_model
 
-    def translate(self, text: str, target_lang_name: str, target_lang_code: str, **kwargs) -> str:
+    def translate(
+        self, text: str, target_lang_name: str, target_lang_code: str, **kwargs
+    ) -> ParsedTranslation:
         api_key = kwargs.get("api_key", "")
         model = kwargs.get("model", self._default_model)
         if not api_key:
@@ -653,7 +621,10 @@ class AnthropicMessagesTranslator(BaseHTTPTranslator):
                 json_payload=payload,
                 timeout=self._http_timeout(kwargs),
             )
-            return _extract_anthropic_text(data, self._provider_label)
+            return _finalize_parsed(
+                parse_anthropic_messages(data, self._provider_label),
+                self._provider_label,
+            )
         except TranslationError:
             raise
         except (KeyError, IndexError, TypeError) as e:
@@ -667,7 +638,9 @@ class GoogleFreeTranslator(BaseHTTPTranslator):
     CLIENT_IDS = ("dict-chrome-ex", "at", "gtx")
     CHUNK_SIZE = 3500
 
-    def translate(self, text: str, target_lang_name: str, target_lang_code: str, **kwargs) -> str:
+    def translate(
+        self, text: str, target_lang_name: str, target_lang_code: str, **kwargs
+    ) -> ParsedTranslation:
         timeout = self._http_timeout(kwargs)
         # Split into chunks if text is too long
         if len(text) > self.CHUNK_SIZE:
@@ -677,8 +650,15 @@ class GoogleFreeTranslator(BaseHTTPTranslator):
                 translated_parts.append(
                     self._translate_chunk(chunk, target_lang_code, timeout=timeout)
                 )
-            return ''.join(translated_parts)
-        return self._translate_chunk(text, target_lang_code, timeout=timeout)
+            return _finalize_parsed(
+                parse_simple_text("".join(translated_parts)), "Google Free"
+            )
+        return _finalize_parsed(
+            parse_simple_text(
+                self._translate_chunk(text, target_lang_code, timeout=timeout)
+            ),
+            "Google Free",
+        )
 
     def _translate_chunk(self, text: str, target_lang: str, timeout: float = 12.0) -> str:
         headers = {
@@ -792,9 +772,17 @@ class TranslationManager:
             )
 
         kwargs = self._kwargs_for_provider(provider, preserve_excel_layout)
-        result = backend.translate(text, target_lang_name, target_lang_code, **kwargs)
-        result = clean_model_output(result)
-        return TranslationResult(text=result, provider=provider)
+        parsed = clean_parsed(
+            backend.translate(text, target_lang_name, target_lang_code, **kwargs)
+        )
+        if parsed.meta.empty or not parsed.text.strip():
+            require_non_empty(parsed, provider_display_name(provider))
+        return TranslationResult(
+            text=parsed.text,
+            provider=provider,
+            truncated=parsed.meta.truncated,
+            warnings=tuple(parsed.warnings),
+        )
 
     def translate(
         self,

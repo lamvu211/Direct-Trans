@@ -37,7 +37,7 @@ class TestTranslator(unittest.TestCase):
 
         t = GeminiTranslator()
         res = t.translate("Hello", "Vietnamese", "vi", api_key="test_key", model="gemini-pro")
-        self.assertEqual(res, "Xin chào")
+        self.assertEqual(res.text, "Xin chào")
 
         mock_resp.raise_for_status.side_effect = Exception("Bad Request")
         with self.assertRaises(TranslationError):
@@ -106,7 +106,7 @@ class TestTranslator(unittest.TestCase):
 
         t = GroqTranslator()
         res = t.translate("Hello", "Vietnamese", "vi", api_key="test_key", model="llama")
-        self.assertEqual(res, "<think>Thinking...</think>Xin chào")
+        self.assertEqual(res.text, "Xin chào")
 
     @patch('translator.requests.Session')
     def test_nvidia_translator(self, mock_session_class):
@@ -126,7 +126,7 @@ class TestTranslator(unittest.TestCase):
             api_key="test_key",
             model="nvidia/nemotron-3.5-bolt-e4b",
         )
-        self.assertEqual(res, "Xin chào")
+        self.assertEqual(res.text, "Xin chào")
         args, _ = mock_session.post.call_args
         self.assertEqual(args[0], "https://integrate.api.nvidia.com/v1/chat/completions")
 
@@ -142,7 +142,7 @@ class TestTranslator(unittest.TestCase):
 
         t = GoogleFreeTranslator()
         res = t.translate("Hello", "Vietnamese", "vi")
-        self.assertEqual(res, "Xin chào")
+        self.assertEqual(res.text, "Xin chào")
         self.assertTrue(mock_session.post.called)
 
     @patch('translator.requests.Session')

@@ -14,7 +14,7 @@ from constants import (
     PROVIDER_OPENAI,
 )
 from providers.adapters import build_translation_backends
-from translator import TranslationError, clean_model_output
+from translator import TranslationError
 
 
 def _mock_session(mock_cls):
@@ -31,10 +31,10 @@ class TestProviderE2EContract(unittest.TestCase):
         resp.json.return_value = {"choices": [{"message": {"content": "Xin chào"}}]}
         session.post.return_value = resp
         backend = build_translation_backends()[PROVIDER_OPENAI]
-        out = clean_model_output(
-            backend.translate("Hi", "Vietnamese", "vi", api_key="k", model="gpt-4.1-mini")
+        out = backend.translate(
+            "Hi", "Vietnamese", "vi", api_key="k", model="gpt-4.1-mini"
         )
-        self.assertEqual(out, "Xin chào")
+        self.assertEqual(out.text, "Xin chào")
 
     @patch("translator.requests.Session")
     def test_deepseek_ignores_reasoning_content(self, mock_cls):
@@ -53,7 +53,8 @@ class TestProviderE2EContract(unittest.TestCase):
         session.post.return_value = resp
         backend = build_translation_backends()[PROVIDER_DEEPSEEK]
         out = backend.translate("Hi", "English", "en", api_key="k", model="deepseek-flash")
-        self.assertEqual(out, "Hi")
+        self.assertEqual(out.text, "Hi")
+        self.assertNotIn("thinking", out.text)
 
     @patch("translator.requests.Session")
     def test_anthropic_messages_adapter(self, mock_cls):
@@ -65,7 +66,7 @@ class TestProviderE2EContract(unittest.TestCase):
         session.post.return_value = resp
         backend = build_translation_backends()[PROVIDER_ANTHROPIC]
         out = backend.translate("Hi", "French", "fr", api_key="k", model="claude-sonnet-4-6")
-        self.assertEqual(out, "Bonjour")
+        self.assertEqual(out.text, "Bonjour")
 
     @patch("translator.requests.Session")
     def test_gemini_native_adapter(self, mock_cls):
@@ -77,7 +78,7 @@ class TestProviderE2EContract(unittest.TestCase):
         session.post.return_value = resp
         backend = build_translation_backends()[PROVIDER_GEMINI]
         out = backend.translate("Hi", "Spanish", "es", api_key="k", model="gemini-flash-lite-latest")
-        self.assertEqual(out, "Hola")
+        self.assertEqual(out.text, "Hola")
 
     @patch("translator.requests.Session")
     def test_openai_empty_raises_actionable(self, mock_cls):

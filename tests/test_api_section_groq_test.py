@@ -48,8 +48,10 @@ class TestApiSectionGroqKeyTest(unittest.TestCase):
         sec._key_entries["groq"].setText("gsk-test")
         self.config.data["groq_model"] = "openai/gpt-oss-120b"
 
+        from translation.parsed import parse_simple_text
+
         def fake_translate(self_tr, *a, **k):
-            return "Hi"
+            return parse_simple_text("Hi")
 
         def track_save(provider, key):
             threads.append(threading.get_ident())

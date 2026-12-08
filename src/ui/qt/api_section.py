@@ -515,9 +515,8 @@ class ApiSection(QWidget):
                 model=selected_model,
                 http_timeout=http_timeout,
             )
-            res = clean_model_output(
-                backend.translate("Hi", "Vietnamese", "vi", **common)
-            )
+            parsed = backend.translate("Hi", "Vietnamese", "vi", **common)
+            res = (parsed.text or "").strip()
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
             if not res:
                 raise TranslationError("empty translation", code="PARSE")
