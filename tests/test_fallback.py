@@ -57,6 +57,12 @@ class MockConfig:
     def get_nvidia_model(self):
         return 'nvidia-test'
 
+    def get_provider_model(self, provider):
+        return {
+            PROVIDER_GEMINI: "gemini-test",
+            PROVIDER_GROQ: "groq-test",
+        }.get(provider, "model-test")
+
 
 
 class TestTranslationManager(unittest.TestCase):

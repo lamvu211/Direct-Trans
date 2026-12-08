@@ -29,8 +29,21 @@ from constants import (
     PROVIDER_GOOGLE_FREE,
     PROVIDERS_NEED_API_KEY,
 )
+from provider_registry import all_provider_specs, get_provider_spec
 
 CONFIG_VERSION_V3 = 1
+
+
+def _default_api_keys() -> dict:
+    return {spec.id: "" for spec in all_provider_specs() if spec.needs_api_key}
+
+
+def _default_models() -> dict:
+    return {
+        spec.id: spec.default_model
+        for spec in all_provider_specs()
+        if spec.default_model
+    }
 
 
 def local_config_dir() -> str:
@@ -218,11 +231,8 @@ class Config:
     DEFAULT_CONFIG = {
         "config_version": CONFIG_VERSION_V3,
         "translation_provider": DEFAULT_PROVIDER,
-        "api_keys": {
-            PROVIDER_GEMINI: "",
-            PROVIDER_GROQ: "",
-            PROVIDER_NVIDIA: "",
-        },
+        "api_keys": _default_api_keys(),
+        "models": _default_models(),
         "gemini_model": DEFAULT_GEMINI_MODEL,
         "groq_model": "openai/gpt-oss-120b",
         "nvidia_model": NVIDIA_DEFAULT_MODEL,
@@ -263,17 +273,24 @@ class Config:
     def reset_provider_models_to_defaults(self):
         """Reset AI model names to defaults (manual packaged exe launch only)."""
         with self._lock:
-            defaults = self.DEFAULT_CONFIG
-            self.data["gemini_model"] = defaults["gemini_model"]
-            self.data["groq_model"] = defaults["groq_model"]
-            self.data["nvidia_model"] = defaults["nvidia_model"]
+            defaults = _default_models()
+            self.data["models"] = copy.deepcopy(defaults)
+            self.data["gemini_model"] = defaults.get(PROVIDER_GEMINI, DEFAULT_GEMINI_MODEL)
+            self.data["groq_model"] = defaults.get(PROVIDER_GROQ, "openai/gpt-oss-120b")
+            self.data["nvidia_model"] = defaults.get(PROVIDER_NVIDIA, NVIDIA_DEFAULT_MODEL)
             self.save()
 
     def _migrate_legacy_providers(self) -> None:
-        """Migrate Mistral / OpenRouter settings to NVIDIA NIM (one-time on load)."""
+        """Migrate legacy v2 fields (pre config_version=1)."""
         changed = False
+        version = self.data.get("config_version", 0)
+        try:
+            version = int(version)
+        except (TypeError, ValueError):
+            version = 0
+
         provider = self.data.get("translation_provider")
-        if provider in ("mistral", "openrouter"):
+        if version < CONFIG_VERSION_V3 and provider in ("mistral", "openrouter"):
             self.data["translation_provider"] = PROVIDER_NVIDIA
             changed = True
 
@@ -292,17 +309,33 @@ class Config:
                 keys.pop(legacy, None)
                 changed = True
 
-        if "mistral_model" in self.data:
-            self.data.pop("mistral_model", None)
-            changed = True
-        if "openrouter_model" in self.data:
-            if not self.data.get("nvidia_model"):
+        if version < CONFIG_VERSION_V3:
+            if "mistral_model" in self.data:
+                self.data.pop("mistral_model", None)
+                changed = True
+            if "openrouter_model" in self.data:
+                if not self.data.get("nvidia_model"):
+                    self.data["nvidia_model"] = NVIDIA_DEFAULT_MODEL
+                self.data.pop("openrouter_model", None)
+                changed = True
+            elif not self.data.get("nvidia_model"):
                 self.data["nvidia_model"] = NVIDIA_DEFAULT_MODEL
-            self.data.pop("openrouter_model", None)
-            changed = True
-        elif not self.data.get("nvidia_model"):
-            self.data["nvidia_model"] = NVIDIA_DEFAULT_MODEL
-            changed = True
+                changed = True
+
+        keys = self.data.setdefault("api_keys", {})
+        for spec in all_provider_specs():
+            if spec.needs_api_key:
+                keys.setdefault(spec.id, "")
+        models = self.data.setdefault("models", copy.deepcopy(_default_models()))
+        for spec in all_provider_specs():
+            if spec.default_model:
+                legacy = f"{spec.id}_model"
+                if legacy in self.data and self.data[legacy]:
+                    if not models.get(spec.id):
+                        models[spec.id] = self.data[legacy]
+                elif spec.id not in models:
+                    models[spec.id] = spec.default_model
+        self.data["models"] = models
 
         if changed:
             self.save()
@@ -619,29 +652,72 @@ class Config:
             self.data['api_keys'][provider] = self._encrypt_key(key)
             self.save()
 
+    def get_provider_model(self, provider: str) -> str:
+        spec = get_provider_spec(provider)
+        fallback = spec.default_model if spec else ""
+        models = self.data.get("models")
+        if isinstance(models, dict):
+            val = models.get(provider)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        legacy_key = f"{provider}_model"
+        legacy = self.data.get(legacy_key)
+        if isinstance(legacy, str) and legacy.strip():
+            return legacy.strip()
+        if provider == PROVIDER_GEMINI:
+            return self.data.get("gemini_model", fallback or DEFAULT_GEMINI_MODEL)
+        if provider == PROVIDER_GROQ:
+            return self.data.get("groq_model", fallback or "openai/gpt-oss-120b")
+        if provider == PROVIDER_NVIDIA:
+            return self.data.get("nvidia_model", fallback or NVIDIA_DEFAULT_MODEL)
+        return fallback
+
+    def set_provider_model(self, provider: str, model: str):
+        with self._lock:
+            if "models" not in self.data or not isinstance(self.data["models"], dict):
+                self.data["models"] = copy.deepcopy(_default_models())
+            self.data["models"][provider] = model
+            legacy_key = f"{provider}_model"
+            if legacy_key in self.data or provider in (
+                PROVIDER_GEMINI,
+                PROVIDER_GROQ,
+                PROVIDER_NVIDIA,
+            ):
+                self.data[legacy_key] = model
+            self.save()
+
     def get_gemini_model(self) -> str:
-        return self.data.get("gemini_model", DEFAULT_GEMINI_MODEL)
+        return self.get_provider_model(PROVIDER_GEMINI)
 
     def set_gemini_model(self, model: str):
-        with self._lock:
-            self.data['gemini_model'] = model
-            self.save()
+        self.set_provider_model(PROVIDER_GEMINI, model)
 
     def get_groq_model(self) -> str:
-        return self.data.get('groq_model', 'openai/gpt-oss-120b')
+        return self.get_provider_model(PROVIDER_GROQ)
 
     def set_groq_model(self, model: str):
-        with self._lock:
-            self.data['groq_model'] = model
-            self.save()
+        self.set_provider_model(PROVIDER_GROQ, model)
 
     def get_nvidia_model(self) -> str:
-        return self.data.get("nvidia_model", NVIDIA_DEFAULT_MODEL)
+        return self.get_provider_model(PROVIDER_NVIDIA)
 
     def set_nvidia_model(self, model: str):
-        with self._lock:
-            self.data["nvidia_model"] = model
-            self.save()
+        self.set_provider_model(PROVIDER_NVIDIA, model)
+
+    def __getattr__(self, name: str):
+        if name.startswith("get_") and name.endswith("_model"):
+            provider = name[4:-6]
+            if get_provider_spec(provider):
+                return lambda: self.get_provider_model(provider)
+        if name.startswith("set_") and name.endswith("_model"):
+            provider = name[4:-6]
+            if get_provider_spec(provider):
+
+                def _setter(model: str, p=provider):
+                    self.set_provider_model(p, model)
+
+                return _setter
+        raise AttributeError(name)
 
     def is_first_run(self) -> bool:
         """True when config.json was created on this launch."""

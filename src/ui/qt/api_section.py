@@ -23,14 +23,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from constants import (
-    NVIDIA_DEFAULT_MODEL,
-    PROVIDER_GEMINI,
-    PROVIDER_GROQ,
-    PROVIDER_NVIDIA,
-    PROVIDER_GOOGLE_FREE,
-)
-from nvidia_models import list_nvidia_model_choices
+from constants import NVIDIA_DEFAULT_MODEL, PROVIDER_GOOGLE_FREE
+from provider_catalog import list_remote_models
+from provider_registry import all_provider_specs, get_provider_spec
 from ui.i18n import TRANSLATIONS
 from ui.qt.dispatch import run_on_main, schedule_ms
 from ui.qt.widgets import (
@@ -102,13 +97,12 @@ class ApiSection(QWidget):
         root.addWidget(self._stack)
 
         self._stack.addWidget(self._google_note)
-        for provider, link in (
-            (PROVIDER_GEMINI, "https://aistudio.google.com/app/apikey"),
-            (PROVIDER_GROQ, "https://console.groq.com/keys"),
-            (PROVIDER_NVIDIA, "https://build.nvidia.com/settings/api-keys"),
-        ):
-            self._panels[provider] = self._build_provider_panel(provider, link)
-            self._stack.addWidget(self._panels[provider])
+        for spec in all_provider_specs():
+            if not spec.needs_api_key:
+                continue
+            link = spec.get_api_key_url or ""
+            self._panels[spec.id] = self._build_provider_panel(spec.id, link)
+            self._stack.addWidget(self._panels[spec.id])
         self.set_provider(self.config.get_provider())
         self.update_ui_language(self.get_current_lang())
 
@@ -133,6 +127,16 @@ class ApiSection(QWidget):
 
     def _t(self):
         return TRANSLATIONS.get(self.get_current_lang(), TRANSLATIONS["vi"])
+
+    def _config_model(self, provider: str) -> str:
+        get_model = getattr(self.config, "get_provider_model", None)
+        if callable(get_model):
+            return str(get_model(provider) or "")
+        legacy = getattr(self.config, f"get_{provider}_model", None)
+        if callable(legacy):
+            return str(legacy() or "")
+        spec = get_provider_spec(provider)
+        return spec.default_model if spec else ""
 
     def set_provider(self, provider_key: str):
         if provider_key == PROVIDER_GOOGLE_FREE:
@@ -279,8 +283,8 @@ class ApiSection(QWidget):
         from PySide6.QtWidgets import QSizePolicy
         model_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         apply_control_height(model_combo)
-        current = getattr(self.config, f"get_{provider}_model")()
-        model_combo.addItem(current)
+        current = self._config_model(provider)
+        model_combo.addItem(str(current))
         model_combo.setEditable(False)
         g.addWidget(model_combo, 0, _FIELD_COL, 1, _FIELD_SPAN)
         self._model_combos[provider] = model_combo
@@ -335,7 +339,7 @@ class ApiSection(QWidget):
         self._save_btns[provider] = btn_save
 
         model_combo.currentTextChanged.connect(
-            lambda text, p=provider: getattr(self.config, f"set_{p}_model")(text)
+            lambda text, p=provider: self.config.set_provider_model(p, text)
             if text and text not in self._placeholder_combo_texts()
             else None
         )
@@ -371,7 +375,7 @@ class ApiSection(QWidget):
 
         preserve = combo.currentText()
         if preserve in self._placeholder_combo_texts():
-            preserve = getattr(self.config, f"get_{provider}_model")()
+            preserve = self._config_model(provider)
 
         def set_ui(enabled: bool):
             if not self._is_alive():
@@ -387,31 +391,12 @@ class ApiSection(QWidget):
         run_on_main(lambda: set_ui(False))
 
         def fetch():
-            import requests
-
             models = []
             try:
-                if provider == PROVIDER_GEMINI:
-                    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
-                    resp = requests.get(url, timeout=10)
-                    if resp.status_code == 200:
-                        models = [
-                            m["name"].replace("models/", "")
-                            for m in resp.json().get("models", [])
-                            if "generateContent" in m.get("supportedGenerationMethods", [])
-                            and self._valid_model(provider, m["name"])
-                        ]
-                elif provider == PROVIDER_GROQ:
-                    url = "https://api.groq.com/openai/v1/models"
-                    resp = requests.get(
-                        url,
-                        headers={"Authorization": f"Bearer {api_key}", "User-Agent": "Mozilla/5.0"},
-                        timeout=10,
-                    )
-                    if resp.status_code == 200:
-                        models = [m["id"] for m in resp.json().get("data", []) if self._valid_model(provider, m["id"])]
-                elif provider == PROVIDER_NVIDIA:
-                    models = list_nvidia_model_choices()
+                raw = list_remote_models(provider, api_key, timeout=10)
+                models = [m for m in raw if self._valid_model(provider, m)]
+                if not models and raw:
+                    models = raw
 
                 def done():
                     if not self._is_alive():
@@ -420,12 +405,12 @@ class ApiSection(QWidget):
                         combo.blockSignals(True)
                         combo.clear()
                         combo.addItems(models)
-                        default_pick = getattr(self.config, f"get_{provider}_model")()
+                        default_pick = self._config_model(provider)
                         pick = preserve if preserve in models else default_pick
                         if pick not in models:
                             pick = models[0]
                         combo.setCurrentText(pick)
-                        getattr(self.config, f"set_{provider}_model")(pick)
+                        self.config.set_provider_model(provider, pick)
                         combo.blockSignals(False)
                         self._set_status(status, "", None)
                     else:
@@ -453,8 +438,9 @@ class ApiSection(QWidget):
             "research", "antigravity", "lyria", "banana", "guard", "image",
             "vibe", "tiny", "small",
         ]
-        if provider == PROVIDER_NVIDIA:
-            return model_name == NVIDIA_DEFAULT_MODEL
+        spec = get_provider_spec(provider)
+        if spec and spec.models_list_strategy == "fixed_list":
+            return model_name == spec.default_model or model_name == NVIDIA_DEFAULT_MODEL
         whitelist = ["gemini", "gemma", "llama", "mistral", "mixtral", "qwen", "deepseek", "gpt", "nemotron", "nvidia"]
         clutter = ["preview", "experimental", "001", "002", "customtools"]
         if not any(wl in name_lower for wl in whitelist):
@@ -491,7 +477,7 @@ class ApiSection(QWidget):
         # Capture selected model on the GUI thread before dispatching to worker thread.
         selected_model = combo.currentText()
         if selected_model in self._placeholder_combo_texts():
-            selected_model = getattr(self.config, f"get_{provider}_model")()
+            selected_model = self._config_model(provider)
 
         def _finish_ui(message: str, kind: str | None) -> None:
             if run_id != self._test_generation:
@@ -515,29 +501,23 @@ class ApiSection(QWidget):
             _finish_ui(short_err, "fail")
 
         def _call_translate() -> tuple[str, int]:
-            from translator import GeminiTranslator, GroqTranslator, NvidiaTranslator, TranslationError
+            from providers.adapters import build_translation_backends
+            from translator import TranslationError, clean_model_output
 
             t0 = time.perf_counter()
             http_timeout = API_TEST_HTTP_TIMEOUT_SEC
+            backends = build_translation_backends()
+            backend = backends.get(provider)
+            if backend is None:
+                raise RuntimeError(f"unsupported provider {provider}")
             common = dict(
                 api_key=key,
                 model=selected_model,
                 http_timeout=http_timeout,
             )
-            if provider == PROVIDER_GEMINI:
-                res = GeminiTranslator().translate(
-                    "Hi", "Vietnamese", "vi", **common
-                )
-            elif provider == PROVIDER_GROQ:
-                res = GroqTranslator().translate(
-                    "Hi", "Vietnamese", "vi", **common
-                )
-            elif provider == PROVIDER_NVIDIA:
-                res = NvidiaTranslator().translate(
-                    "Hi", "Vietnamese", "vi", **common
-                )
-            else:
-                raise RuntimeError(f"unsupported provider {provider}")
+            res = clean_model_output(
+                backend.translate("Hi", "Vietnamese", "vi", **common)
+            )
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
             if not res:
                 raise TranslationError("empty translation", code="PARSE")

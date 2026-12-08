@@ -15,14 +15,12 @@ from dataclasses import dataclass
 
 from constants import (
     DEFAULT_GEMINI_MODEL,
-    PROVIDER_GEMINI,
-    PROVIDER_GROQ,
-    PROVIDER_NVIDIA,
-    NVIDIA_DEFAULT_MODEL,
     NVIDIA_CHAT_COMPLETIONS_URL,
-    PROVIDER_GOOGLE_FREE,
+    NVIDIA_DEFAULT_MODEL,
+    PROVIDER_GROQ,
     PROVIDERS_NEED_API_KEY,
 )
+from provider_registry import get_provider_spec, providers_needing_api_key
 from ui.i18n import provider_display_name
 
 
@@ -168,7 +166,12 @@ def _extract_gemini_text(data: dict) -> str:
     return "".join(chunks).strip()
 
 
-def _extract_chat_completion_text(data: dict, provider_label: str) -> str:
+def _extract_chat_completion_text(
+    data: dict,
+    provider_label: str,
+    *,
+    ignore_reasoning_content: bool = False,
+) -> str:
     choices = data.get("choices") or []
     if not choices:
         raise TranslationError(f"{provider_label} did not return a translation.")
@@ -183,9 +186,40 @@ def _extract_chat_completion_text(data: dict, provider_label: str) -> str:
 
     message = choice.get("message") or {}
     content = (message.get("content") or "").strip()
+    if ignore_reasoning_content:
+        message.get("reasoning_content")  # intentionally discarded (DeepSeek)
     if not content:
-        raise TranslationError(f"{provider_label} returned an empty translation.")
+        model_hint = ""
+        if finish in ("length", "max_tokens"):
+            model_hint = " Response may be truncated; try a shorter selection."
+        raise TranslationError(
+            f"{provider_label} returned an empty translation.{model_hint} "
+            "Check the model name in Settings or use Load models.",
+            code="PARSE",
+        )
     return content
+
+
+def _extract_anthropic_text(data: dict, provider_label: str) -> str:
+    blocks = data.get("content") or []
+    chunks = [
+        block.get("text", "")
+        for block in blocks
+        if isinstance(block, dict) and block.get("type") == "text" and block.get("text")
+    ]
+    if not chunks:
+        raise TranslationError(f"{provider_label} returned an empty translation.")
+    return "".join(chunks).strip()
+
+
+def format_model_unavailable_error(provider_label: str, status_code: int, detail: str = "") -> str:
+    hint = (
+        f"{provider_label} rejected the model or request ({status_code}). "
+        "Open Settings, use Load models, or pick a model available on your account."
+    )
+    if detail:
+        return f"{hint} ({detail})"
+    return hint
 
 
 @dataclass(frozen=True)
@@ -507,6 +541,127 @@ class NvidiaTranslator(BaseHTTPTranslator):
             raise TranslationError(f"Unexpected NVIDIA NIM response format: {e}", code="PARSE")
 
 
+class OpenAIChatTranslator(BaseHTTPTranslator):
+    """Registry-driven OpenAI-compatible chat/completions adapter."""
+
+    def __init__(
+        self,
+        provider_id: str,
+        provider_label: str,
+        chat_url: str,
+        *,
+        default_model: str,
+        extra_headers: dict | None = None,
+        ignore_reasoning_content: bool = False,
+        reasoning_effort_models: bool = False,
+    ):
+        super().__init__()
+        self._provider_id = provider_id
+        self._provider_label = provider_label
+        self._chat_url = chat_url
+        self._default_model = default_model
+        self._extra_headers = extra_headers or {}
+        self._ignore_reasoning_content = ignore_reasoning_content
+        self._reasoning_effort_models = reasoning_effort_models
+
+    def translate(self, text: str, target_lang_name: str, target_lang_code: str, **kwargs) -> str:
+        api_key = kwargs.get("api_key", "")
+        model = kwargs.get("model", self._default_model)
+        if not api_key:
+            raise TranslationError(
+                f"{self._provider_label} API key not configured", code="NO_API_KEY"
+            )
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            **self._extra_headers,
+        }
+        system = _system_prompt(
+            target_lang_name, kwargs.get("preserve_excel_layout", False)
+        )
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": _wrap_user_text(text)},
+            ],
+            "temperature": 0.3,
+        }
+        if self._reasoning_effort_models and _model_supports_reasoning_effort(model):
+            payload["reasoning_effort"] = "low"
+
+        try:
+            data = self._make_request_with_retry(
+                url=self._chat_url,
+                headers=headers,
+                json_payload=payload,
+                timeout=self._http_timeout(kwargs),
+            )
+            return _extract_chat_completion_text(
+                data,
+                self._provider_label,
+                ignore_reasoning_content=self._ignore_reasoning_content,
+            )
+        except TranslationError as e:
+            if getattr(e, "code", None) in ("HTTP_400", "HTTP_404") and "model" in str(e).lower():
+                raise TranslationError(
+                    format_model_unavailable_error(self._provider_label, 400),
+                    code=e.code,
+                ) from e
+            raise
+        except (KeyError, IndexError, TypeError) as e:
+            raise TranslationError(
+                f"Unexpected {self._provider_label} response format: {e}", code="PARSE"
+            )
+
+
+class AnthropicMessagesTranslator(BaseHTTPTranslator):
+    def __init__(self, provider_label: str, messages_url: str, *, default_model: str):
+        super().__init__()
+        self._provider_label = provider_label
+        self._messages_url = messages_url
+        self._default_model = default_model
+
+    def translate(self, text: str, target_lang_name: str, target_lang_code: str, **kwargs) -> str:
+        api_key = kwargs.get("api_key", "")
+        model = kwargs.get("model", self._default_model)
+        if not api_key:
+            raise TranslationError(
+                f"{self._provider_label} API key not configured", code="NO_API_KEY"
+            )
+
+        headers = {
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+            "Content-Type": "application/json",
+        }
+        system = _system_prompt(
+            target_lang_name, kwargs.get("preserve_excel_layout", False)
+        )
+        payload = {
+            "model": model,
+            "max_tokens": 4096,
+            "system": system,
+            "messages": [{"role": "user", "content": _wrap_user_text(text)}],
+        }
+
+        try:
+            data = self._make_request_with_retry(
+                url=self._messages_url,
+                headers=headers,
+                json_payload=payload,
+                timeout=self._http_timeout(kwargs),
+            )
+            return _extract_anthropic_text(data, self._provider_label)
+        except TranslationError:
+            raise
+        except (KeyError, IndexError, TypeError) as e:
+            raise TranslationError(
+                f"Unexpected {self._provider_label} response format: {e}", code="PARSE"
+            )
+
+
 class GoogleFreeTranslator(BaseHTTPTranslator):
     URL = "https://translate.googleapis.com/translate_a/single"
     CLIENT_IDS = ("dict-chrome-ex", "at", "gtx")
@@ -599,24 +754,21 @@ class TranslationManager:
 
     def __init__(self, config):
         self.config = config
-        self.backends = {
-            PROVIDER_GEMINI: GeminiTranslator(),
-            PROVIDER_GROQ: GroqTranslator(),
-            PROVIDER_NVIDIA: NvidiaTranslator(),
-            PROVIDER_GOOGLE_FREE: GoogleFreeTranslator(),
-        }
+        from providers.adapters import build_translation_backends
+
+        self.backends = build_translation_backends()
 
     def _kwargs_for_provider(self, provider: str, preserve_excel_layout: bool) -> dict:
         kwargs: dict = {"preserve_excel_layout": preserve_excel_layout}
-        if provider == PROVIDER_GEMINI:
-            kwargs["api_key"] = self.config.get_api_key(PROVIDER_GEMINI)
-            kwargs["model"] = self.config.get_gemini_model()
-        elif provider == PROVIDER_GROQ:
-            kwargs["api_key"] = self.config.get_api_key(PROVIDER_GROQ)
-            kwargs["model"] = self.config.get_groq_model()
-        elif provider == PROVIDER_NVIDIA:
-            kwargs["api_key"] = self.config.get_api_key(PROVIDER_NVIDIA)
-            kwargs["model"] = self.config.get_nvidia_model()
+        spec = get_provider_spec(provider)
+        if spec and spec.needs_api_key:
+            kwargs["api_key"] = self.config.get_api_key(provider)
+            get_model = getattr(self.config, "get_provider_model", None)
+            if callable(get_model):
+                kwargs["model"] = get_model(provider)
+            else:
+                legacy_get = getattr(self.config, f"get_{provider}_model", None)
+                kwargs["model"] = legacy_get() if callable(legacy_get) else spec.default_model
         return kwargs
 
     def _run_provider(
@@ -632,7 +784,8 @@ class TranslationManager:
         if not backend:
             raise TranslationError(f"Unknown provider: {provider}")
 
-        if provider in PROVIDERS_NEED_API_KEY and not self.config.get_api_key(provider):
+        needs_key = provider in PROVIDERS_NEED_API_KEY or provider in providers_needing_api_key()
+        if needs_key and not self.config.get_api_key(provider):
             raise TranslationError(
                 f"{provider_display_name(provider)} API key not configured",
                 code="NO_API_KEY",

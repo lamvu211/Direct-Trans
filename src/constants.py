@@ -15,6 +15,12 @@ class Provider(str, Enum):
     GROQ = "groq"
     NVIDIA = "nvidia"
     GOOGLE_FREE = "google_free"
+    OPENAI = "openai"
+    ANTHROPIC = "anthropic"
+    DEEPSEEK = "deepseek"
+    OPENROUTER = "openrouter"
+    MISTRAL = "mistral"
+    TOGETHER = "together"
 
 
 MODE_POPUP = TranslationMode.POPUP.value
@@ -25,8 +31,24 @@ PROVIDER_GEMINI = Provider.GEMINI.value
 PROVIDER_GROQ = Provider.GROQ.value
 PROVIDER_NVIDIA = Provider.NVIDIA.value
 PROVIDER_GOOGLE_FREE = Provider.GOOGLE_FREE.value
+PROVIDER_OPENAI = Provider.OPENAI.value
+PROVIDER_ANTHROPIC = Provider.ANTHROPIC.value
+PROVIDER_DEEPSEEK = Provider.DEEPSEEK.value
+PROVIDER_OPENROUTER = Provider.OPENROUTER.value
+PROVIDER_MISTRAL = Provider.MISTRAL.value
+PROVIDER_TOGETHER = Provider.TOGETHER.value
 
-PROVIDERS_NEED_API_KEY = (PROVIDER_GEMINI, PROVIDER_GROQ, PROVIDER_NVIDIA)
+PROVIDERS_NEED_API_KEY = (
+    PROVIDER_GEMINI,
+    PROVIDER_GROQ,
+    PROVIDER_NVIDIA,
+    PROVIDER_OPENAI,
+    PROVIDER_ANTHROPIC,
+    PROVIDER_DEEPSEEK,
+    PROVIDER_OPENROUTER,
+    PROVIDER_MISTRAL,
+    PROVIDER_TOGETHER,
+)
 DEFAULT_PROVIDER = PROVIDER_GEMINI
 ALL_PROVIDERS = tuple(p.value for p in Provider)
 

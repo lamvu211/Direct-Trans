@@ -201,6 +201,11 @@ class TestApiSectionStatusGuard(unittest.TestCase):
         cfg.get_groq_model.return_value = "openai/gpt-oss-120b"
         cfg.get_gemini_model.return_value = "gemini-2.0-flash"
         cfg.get_nvidia_model.return_value = "meta/llama-3.1-8b-instruct"
+        cfg.get_provider_model.side_effect = lambda p: {
+            "groq": "openai/gpt-oss-120b",
+            "gemini": "gemini-2.0-flash",
+            "nvidia": "meta/llama-3.1-8b-instruct",
+        }.get(p, "default-model")
         cfg.get_api_key.return_value = ""
         sec = ApiSection(cfg, None, lambda: "en")
         sec.set_provider("groq")
