@@ -246,7 +246,16 @@ def delete_user_data_directories() -> dict[str, bool]:
     return result
 
 
-def _record_migration_meta(local_dir: str, *, source_kind: str, source_path: str) -> None:
+def _record_migration_meta(
+    local_dir: str,
+    *,
+    source_kind: str,
+    source_path: str,
+    backup_path: str | None,
+    from_schema: int,
+    to_schema: int,
+) -> None:
+    """Persist migration audit fields for cross-major rollback (update contract §8)."""
     meta_path = os.path.join(local_dir, "migration.json")
     payload = {
         "event": "config_migrated_to_local",
@@ -255,7 +264,10 @@ def _record_migration_meta(local_dir: str, *, source_kind: str, source_path: str
         "source_path": source_path,
         "dest_path": local_config_path(),
         "source_preserved": True,
-        "config_version": CONFIG_VERSION_V3,
+        "backup_path": backup_path,
+        "from_schema": from_schema,
+        "to_schema": to_schema,
+        "config_version": to_schema,
     }
     _write_json_atomic(meta_path, payload)
 
@@ -288,10 +300,22 @@ def _copy_migrate_source_to_local(source_path: str, *, source_kind: str) -> None
     if err is not None or data is None:
         raise OSError(f"Copied config is unreadable after migration from {source_path}: {err}")
 
-    _backup_file(local_path, f"pre-v3-schema1-{ts}.bak")
+    try:
+        from_schema = int(data.get("config_version", 0))
+    except (TypeError, ValueError):
+        from_schema = 0
+
+    schema_backup_path = _backup_file(local_path, f"pre-v3-schema1-{ts}.bak")
     data["config_version"] = CONFIG_VERSION_V3
     _write_json_atomic(local_path, data)
-    _record_migration_meta(local_dir, source_kind=source_kind, source_path=source_path)
+    _record_migration_meta(
+        local_dir,
+        source_kind=source_kind,
+        source_path=source_path,
+        backup_path=schema_backup_path,
+        from_schema=from_schema,
+        to_schema=CONFIG_VERSION_V3,
+    )
     if source_kind == "roaming":
         _retire_roaming_secrets_if_needed()
     logging.info(

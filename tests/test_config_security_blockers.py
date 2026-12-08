@@ -128,6 +128,45 @@ class TestB3DpapiFailClosed(unittest.TestCase):
             self.assertNotEqual(on_disk.get("api_keys", {}).get("gemini"), "must-not-persist")
 
 
+class TestB4MigrationMeta(unittest.TestCase):
+    def test_migration_json_records_backup_path_and_schema(self):
+        root = Path(os.environ["TEMP"]) / "dt_sec_b4_meta"
+        import shutil
+
+        shutil.rmtree(root, ignore_errors=True)
+        local_dir = root / "Local" / "DirectTrans"
+        roaming_dir = root / "Roaming" / "DirectTrans"
+        local_dir.mkdir(parents=True)
+        roaming_dir.mkdir(parents=True)
+        roaming_cfg = roaming_dir / "config.json"
+        roaming_cfg.write_text(
+            json.dumps(
+                {
+                    "config_version": 0,
+                    "translation_provider": "groq",
+                    "hotkeys": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        with patch.dict(
+            os.environ,
+            {"LOCALAPPDATA": str(root / "Local"), "APPDATA": str(root / "Roaming")},
+            clear=True,
+        ):
+            run_config_migration_hook()
+
+        meta_path = local_dir / "migration.json"
+        payload = json.loads(meta_path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["from_schema"], 0)
+        self.assertEqual(payload["to_schema"], CONFIG_VERSION_V3)
+        backup = payload["backup_path"]
+        self.assertTrue(os.path.isfile(backup))
+        backup_data = json.loads(Path(backup).read_text(encoding="utf-8"))
+        self.assertEqual(backup_data.get("config_version", 0), 0)
+
+
 class TestB5RoamingRetention(unittest.TestCase):
     def test_roaming_secrets_retired_after_local_schema1(self):
         root = Path(os.environ["TEMP"]) / "dt_sec_b5_roam"

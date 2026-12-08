@@ -283,9 +283,20 @@ class TestRoamingToLocalMigration(unittest.TestCase):
             run_config_migration_hook()
 
         meta = root / "Local" / "DirectTrans" / "migration.json"
+        local_dir = root / "Local" / "DirectTrans"
         self.assertTrue(meta.is_file())
         payload = json.loads(meta.read_text(encoding="utf-8"))
         self.assertEqual(payload.get("source_kind"), "roaming")
+        self.assertEqual(payload.get("from_schema"), 0)
+        self.assertEqual(payload.get("to_schema"), CONFIG_VERSION_V3)
+        self.assertEqual(payload.get("config_version"), CONFIG_VERSION_V3)
+        backup_path = payload.get("backup_path")
+        self.assertIsInstance(backup_path, str)
+        self.assertTrue(backup_path.endswith(".bak"))
+        self.assertIn("pre-v3", os.path.basename(backup_path))
+        self.assertTrue(os.path.isfile(backup_path))
+        backups = list(local_dir.glob("config.json.pre-v3*.bak"))
+        self.assertGreaterEqual(len(backups), 1)
 
 
 if __name__ == "__main__":
