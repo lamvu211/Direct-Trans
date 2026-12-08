@@ -389,6 +389,7 @@ class Config:
         "auto_start": False,
         "ui_theme": "midnight_gold",
         "ui_language": "vi",
+        "popup_lock_enabled": False,
         "skipped_versions": [],
         "version_skip_until": {},
         "snooze_update_until": 0,
@@ -783,6 +784,14 @@ class Config:
         if w < POPUP_WINDOW_MIN_WIDTH or h < POPUP_WINDOW_MIN_HEIGHT:
             return None
         return {"width": w, "height": h}
+
+    def get_popup_lock_enabled(self) -> bool:
+        return bool(self.data.get("popup_lock_enabled", False))
+
+    def set_popup_lock_enabled(self, enabled: bool) -> None:
+        with self._lock:
+            self.data["popup_lock_enabled"] = bool(enabled)
+            self.save()
 
     def set_popup_window_size(self, width: int, height: int) -> None:
         w = max(POPUP_WINDOW_MIN_WIDTH, int(width))
