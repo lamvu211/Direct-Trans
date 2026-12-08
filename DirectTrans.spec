@@ -25,6 +25,8 @@ a = Analysis(
         'pythoncom', 'win32com.client', 'pywintypes',
         'keyboard', 'shiboken6',
         'selection_util', 'input_util', 'clipboard_util', 'font_mapper',
+        'provider_catalog', 'provider_registry', 'providers', 'providers.adapters',
+        'translation', 'translation.layout', 'translation.parsed',
         'process_util', 'subprocess_util', 'feedback_util', 'autostart_util', 'launch_health',
         'update_service', 'update_coordinator',
         'win32_foreground', 'win32_startup_splash',

@@ -132,6 +132,10 @@ try {
     Assert-True ($LocalCfg.api_keys.groq -eq "dpapi:deadbeef") "DPAPI blob not preserved"
     $MigPath = Join-Path $LocalAppData "DirectTrans\migration.json"
     Assert-True (Test-Path -LiteralPath $MigPath) "migration.json missing"
+    $MigObj = Get-Content -LiteralPath $MigPath -Raw | ConvertFrom-Json
+    Assert-True ($MigObj.from_schema -eq 0) "migration.json from_schema should be 0"
+    Assert-True ($MigObj.to_schema -eq 1) "migration.json to_schema should be 1"
+    Assert-True (-not [string]::IsNullOrWhiteSpace($MigObj.backup_path) -and (Test-Path -LiteralPath $MigObj.backup_path)) "migration.json backup_path missing on disk"
     Assert-True (Test-Path -LiteralPath $RoamingCfgPath) "Roaming source was not preserved"
 
     # Verify HKCU Run NOT created when auto_start=false
@@ -291,7 +295,7 @@ try {
 
     # 4a: superseded attempt (epoch 9 vs active 10)
     $ActivePath = Join-Path $UpdatesDir "active.json"
-    [System.IO.File]::WriteAllText($ActivePath, '{"schema":1,"epoch":10,"nonce":"n-new","target_version":"2.0.19","status":"active"}', [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($ActivePath, "{`"schema`":1,`"epoch`":10,`"nonce`":`"n-new`",`"target_version`":`"$Version`",`"status`":`"active`"}", [System.Text.UTF8Encoding]::new($false))
     $AttemptOld = Join-Path $UpdatesDir "attempts\n-old"
     New-Item -ItemType Directory -Path $AttemptOld -Force | Out-Null
     $IntentOld = Join-Path $AttemptOld "intent.json"
@@ -318,7 +322,7 @@ try {
 
     if ($HostAppLive) {
         # 4b (host live): verifies app_still_running gate leaves current.json untouched
-        [System.IO.File]::WriteAllText($ActivePath, '{"schema":1,"epoch":11,"nonce":"n-run","target_version":"2.0.19","status":"active"}', [System.Text.UTF8Encoding]::new($false))
+        [System.IO.File]::WriteAllText($ActivePath, "{`"schema`":1,`"epoch`":11,`"nonce`":`"n-run`",`"target_version`":`"$Version`",`"status`":`"active`"}", [System.Text.UTF8Encoding]::new($false))
         $AttemptRun = Join-Path $UpdatesDir "attempts\n-run"
         New-Item -ItemType Directory -Path $AttemptRun -Force | Out-Null
         $IntentRun = Join-Path $AttemptRun "intent.json"
@@ -341,7 +345,7 @@ try {
         $Results.Add("[PASS] /SILENTUPDATE=1 epoch fence (superseded) + app_still_running (host DirectTrans_SingleInstance_Mutex active)")
     } else {
         # 4b: launcher_locked
-        [System.IO.File]::WriteAllText($ActivePath, '{"schema":1,"epoch":11,"nonce":"n-lock","target_version":"2.0.19","status":"active"}', [System.Text.UTF8Encoding]::new($false))
+        [System.IO.File]::WriteAllText($ActivePath, "{`"schema`":1,`"epoch`":11,`"nonce`":`"n-lock`",`"target_version`":`"$Version`",`"status`":`"active`"}", [System.Text.UTF8Encoding]::new($false))
         $AttemptLock = Join-Path $UpdatesDir "attempts\n-lock"
         New-Item -ItemType Directory -Path $AttemptLock -Force | Out-Null
         $IntentLock = Join-Path $AttemptLock "intent.json"
@@ -369,7 +373,7 @@ try {
         Assert-True ($CurAfterLock.generation -eq $Gen2Name) "current.json changed on launcher_locked"
 
         # 4c: valid /SILENTUPDATE=1 commit
-        [System.IO.File]::WriteAllText($ActivePath, '{"schema":1,"epoch":12,"nonce":"n-ok","target_version":"2.0.19","status":"active"}', [System.Text.UTF8Encoding]::new($false))
+        [System.IO.File]::WriteAllText($ActivePath, "{`"schema`":1,`"epoch`":12,`"nonce`":`"n-ok`",`"target_version`":`"$Version`",`"status`":`"active`"}", [System.Text.UTF8Encoding]::new($false))
         $AttemptOk = Join-Path $UpdatesDir "attempts\n-ok"
         New-Item -ItemType Directory -Path $AttemptOk -Force | Out-Null
         $IntentOk = Join-Path $AttemptOk "intent.json"

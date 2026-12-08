@@ -2,6 +2,7 @@
 
 import os
 import sys
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -24,6 +25,18 @@ class PopupLockTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self._env_patch = patch.dict(
+            os.environ,
+            {
+                "LOCALAPPDATA": os.path.join(self._tmp.name, "Local"),
+                "APPDATA": os.path.join(self._tmp.name, "Roaming"),
+            },
+            clear=False,
+        )
+        self._env_patch.start()
+        self.addCleanup(self._env_patch.stop)
         self.config = Config()
         self.config.data["popup_lock_enabled"] = False
         QtPopupWindow.open_popups.clear()
@@ -185,6 +198,10 @@ class PopupLockTests(unittest.TestCase):
         win = popup.window
         screen = QGuiApplication.screenAt(win.frameGeometry().center()) or QGuiApplication.primaryScreen()
         avail = screen.availableGeometry()
+        if avail.width() - win.frameGeometry().width() < 120:
+            win.setMinimumSize(320, 240)
+            win.resize(min(win.width(), max(320, avail.width() - 160)), min(win.height(), max(240, avail.height() - 120)))
+            self.app.processEvents()
         win.move(avail.left() + 80, avail.top() + 60)
         self.app.processEvents()
         before = win.frameGeometry()
