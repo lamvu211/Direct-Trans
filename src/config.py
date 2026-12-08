@@ -432,15 +432,17 @@ class Config:
             version = 0
 
         keys = self.data.setdefault("api_keys", {})
-        if self.data.get("translation_provider") == "mistral":
-            self.data["translation_provider"] = PROVIDER_OPENROUTER
-            changed = True
+        legacy_v2 = getattr(self, "_pre_bump_config_version", version) < CONFIG_VERSION_V3
+        if legacy_v2:
+            if self.data.get("translation_provider") == PROVIDER_MISTRAL:
+                self.data["translation_provider"] = PROVIDER_OPENROUTER
+                changed = True
 
-        mistral_key = (keys.get("mistral") or keys.get(PROVIDER_MISTRAL) or "").strip()
-        openrouter_key = (keys.get(PROVIDER_OPENROUTER) or "").strip()
-        if mistral_key and not openrouter_key:
-            keys[PROVIDER_OPENROUTER] = keys.get("mistral") or keys.get(PROVIDER_MISTRAL)
-            changed = True
+            mistral_key = (keys.get("mistral") or keys.get(PROVIDER_MISTRAL) or "").strip()
+            openrouter_key = (keys.get(PROVIDER_OPENROUTER) or "").strip()
+            if mistral_key and not openrouter_key:
+                keys[PROVIDER_OPENROUTER] = keys.get("mistral") or keys.get(PROVIDER_MISTRAL)
+                changed = True
 
         if version < CONFIG_VERSION_V3:
             models = self.data.setdefault("models", copy.deepcopy(_default_models()))
@@ -517,6 +519,7 @@ class Config:
                 data = copy.deepcopy(self.DEFAULT_CONFIG)
                 self._write(data)
                 self._was_created = True
+                self._pre_bump_config_version = CONFIG_VERSION_V3
                 return data
 
             try:
@@ -529,6 +532,7 @@ class Config:
                 self._backup_corrupt_config(exc)
                 data = copy.deepcopy(self.DEFAULT_CONFIG)
                 self._write(data)
+                self._pre_bump_config_version = CONFIG_VERSION_V3
                 return data
 
             # Merge with defaults to fill in any missing keys
@@ -536,6 +540,10 @@ class Config:
             self._deep_merge(merged, data)
             if "config_version" not in data:
                 merged["config_version"] = 0
+            try:
+                self._pre_bump_config_version = int(merged.get("config_version", 0))
+            except (TypeError, ValueError):
+                self._pre_bump_config_version = 0
             if not isinstance(merged.get("version_skip_until"), dict):
                 merged["version_skip_until"] = {}
             merged["hotkeys"] = self._sanitize_hotkeys_list(merged.get("hotkeys"))
