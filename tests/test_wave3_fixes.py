@@ -74,23 +74,19 @@ class TestThreadLocalSession(unittest.TestCase):
 class TestConfigSecurityAndDurability(unittest.TestCase):
     """Issues #9, #10, #23, #35."""
 
-    def test_dpapi_fallback_round_trip(self):
+    def test_dpapi_encrypt_fail_closed(self):
+        from config import ConfigEncryptionError
+
         with tempfile.TemporaryDirectory() as td:
             cfg_path = os.path.join(td, "config.json")
             with patch("config.Config._resolve_config_path", return_value=cfg_path):
                 cfg = Config()
-                # Force win32crypt import to fail
                 with patch.dict(sys.modules, {"win32crypt": None}):
-                    cfg.set_api_key("gemini", "my-secret-api-key-!@#")
-                    stored = cfg.data["api_keys"]["gemini"]
-                    self.assertTrue(stored.startswith("b64:"))
-                    self.assertNotEqual(stored, "my-secret-api-key-!@#")
-                    self.assertEqual(cfg.get_api_key("gemini"), "my-secret-api-key-!@#")
-
-                # Reload from disk under same fallback condition
-                with patch.dict(sys.modules, {"win32crypt": None}):
-                    cfg2 = Config()
-                    self.assertEqual(cfg2.get_api_key("gemini"), "my-secret-api-key-!@#")
+                    with self.assertRaises(ConfigEncryptionError):
+                        cfg.set_api_key("gemini", "my-secret-api-key-!@#")
+                self.assertNotEqual(
+                    cfg.data.get("api_keys", {}).get("gemini"), "my-secret-api-key-!@#"
+                )
 
     def test_corrupt_config_creates_backup_before_reset(self):
         with tempfile.TemporaryDirectory() as td:

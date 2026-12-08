@@ -355,15 +355,16 @@ class DirectTransApp:
                     target_code,
                     preserve_excel_layout=preserve_excel,
                 )
-                translated = translation.text
-                if preserve_excel:
-                    translated = ClipboardUtil.coerce_excel_paste_text(
-                        translated, original
-                    )
-                else:
-                    translated = ClipboardUtil.align_translated_line_structure(
-                        original, translated
-                    )
+                from translation.layout import finalize_translation_output
+
+                translated, truncated, _, warnings = finalize_translation_output(
+                    original,
+                    text=translation.text,
+                    provider=translation.provider,
+                    truncated=translation.truncated,
+                    warnings=translation.warnings,
+                    preserve_excel_layout=preserve_excel,
+                )
 
                 def finish_ok():
                     if not self._is_current_generation(work_generation):
@@ -374,6 +375,7 @@ class DirectTransApp:
                         token,
                         translated,
                         translation.provider,
+                        truncated=truncated,
                     )
 
                 self._run_on_main(finish_ok)
@@ -606,6 +608,7 @@ class DirectTransApp:
         provider_used: str,
         clipboard_hints: dict | None = None,
         selection_state: dict | None = None,
+        truncated: bool = False,
     ):
         def show():
             p = PopupWindow(self.config)
@@ -623,6 +626,7 @@ class DirectTransApp:
                 provider_key=provider_used,
                 clipboard_hints=clipboard_hints,
                 selection_state=selection_state,
+                truncated=truncated,
             )
         self._run_on_main(show)
 
@@ -730,15 +734,16 @@ class DirectTransApp:
                 target_lang_code,
                 preserve_excel_layout=bool(clipboard_hints.get("excel")),
             )
-            translated = translation.text
-            if clipboard_hints.get("excel"):
-                translated = ClipboardUtil.coerce_excel_paste_text(
-                    translated, selected_text
-                )
-            else:
-                translated = ClipboardUtil.align_translated_line_structure(
-                    selected_text, translated
-                )
+            from translation.layout import finalize_translation_output
+
+            translated, truncated, _, _warnings = finalize_translation_output(
+                selected_text,
+                text=translation.text,
+                provider=translation.provider,
+                truncated=translation.truncated,
+                warnings=translation.warnings,
+                preserve_excel_layout=bool(clipboard_hints.get("excel")),
+            )
             provider_used = translation.provider
             logging.info("Translation process completed successfully.")
         except Exception as e:
@@ -797,7 +802,11 @@ class DirectTransApp:
                 if p is not None:
                     if not p._is_alive():
                         return
-                    p.update_text(translated, provider_key=provider_used)
+                    p.update_text(
+                        translated,
+                        provider_key=provider_used,
+                        truncated=truncated,
+                    )
                 else:
                     self._show_result_popup(
                         translated,
@@ -809,6 +818,7 @@ class DirectTransApp:
                         provider_used,
                         clipboard_hints,
                         selection_state,
+                        truncated=truncated,
                     )
 
             if not self._is_current_generation(generation):
@@ -816,6 +826,30 @@ class DirectTransApp:
                 return
             self._run_on_main(_finish_popup)
         elif mode == MODE_REPLACE:
+            if truncated:
+                def show_truncated_replace_fallback():
+                    if not self._is_current_generation(generation):
+                        return
+                    p = PopupWindow(self.config)
+                    p.set_provider_change_callback(
+                        lambda popup, key: self._on_popup_provider_changed(popup, key)
+                    )
+                    p.set_clipboard_lock(self._clipboard_lock)
+                    p.show(
+                        translated_text=translated,
+                        target_lang=target_lang_name,
+                        original_rtf=selected_rtf,
+                        target_lang_code=target_lang_code,
+                        original_hwnd=original_hwnd,
+                        original_text=selected_text,
+                        provider_key=provider_used,
+                        clipboard_hints=clipboard_hints,
+                        selection_state=selection_state,
+                        truncated=truncated,
+                    )
+
+                self._run_on_main(show_truncated_replace_fallback)
+                return
             with self._clipboard_lock:
                 if not self._is_current_generation(generation):
                     return

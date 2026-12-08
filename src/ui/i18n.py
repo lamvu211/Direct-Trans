@@ -1,11 +1,6 @@
 # src/ui/i18n.py
 
-from constants import (
-    PROVIDER_GEMINI,
-    PROVIDER_GROQ,
-    PROVIDER_NVIDIA,
-    PROVIDER_GOOGLE_FREE,
-)
+from provider_registry import all_provider_specs
 
 LANGUAGES = [
     ("Tiếng Việt", "vi"), ("English", "en"), ("中文 (Chinese)", "zh"),
@@ -27,12 +22,7 @@ LANGUAGES = [
     ("Українська (Ukrainian)", "uk"), ("Български (Bulgarian)", "bg"),
 ]
 
-PROVIDERS = [
-    ("Gemini", PROVIDER_GEMINI),
-    ("GroqCloud", PROVIDER_GROQ),
-    ("NVIDIA NIM", PROVIDER_NVIDIA),
-    ("Google Free", PROVIDER_GOOGLE_FREE),
-]
+PROVIDERS = [(spec.display_name, spec.id) for spec in all_provider_specs()]
 
 _PROVIDER_DISPLAY = {key: label for label, key in PROVIDERS}
 

@@ -1,0 +1,59 @@
+{
+  "id": "parser_no_reasoning_in_text",
+  "cases": [
+    {
+      "parser": "openai_chat",
+      "ignore_reasoning_content": true,
+      "mock_response": {
+        "choices": [
+          {
+            "message": {
+              "content": "Xin chào",
+              "reasoning_content": "thinking step by step"
+            }
+          }
+        ]
+      },
+      "expected_text": "Xin chào"
+    },
+    {
+      "parser": "anthropic",
+      "mock_response": {
+        "content": [
+          { "type": "thinking", "text": "internal" },
+          { "type": "text", "text": "Bonjour" }
+        ]
+      },
+      "expected_text": "Bonjour"
+    },
+    {
+      "parser": "openai_chat",
+      "mock_response": {
+        "choices": [
+          {
+            "message": {
+              "content": "<think>x</think>Hello"
+            }
+          }
+        ]
+      },
+      "expected_text": "Hello"
+    },
+    {
+      "parser": "gemini",
+      "mock_response": {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                { "text": "internal reasoning", "thought": true },
+                { "text": "Xin chào" }
+              ]
+            }
+          }
+        ]
+      },
+      "expected_text": "Xin chào"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "id": "popup_truncated_partial",
+  "parser": "openai_chat",
+  "mock_response": {
+    "choices": [
+      {
+        "finish_reason": "length",
+        "message": { "content": "Partial translation text." }
+      }
+    ]
+  },
+  "expected_truncated": true,
+  "expected_text": "Partial translation text."
+}

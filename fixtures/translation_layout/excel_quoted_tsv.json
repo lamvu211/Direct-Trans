@@ -1,0 +1,15 @@
+{
+  "id": "excel_quoted_tsv",
+  "source_text": "\"Hello, world\"",
+  "parser": "openai_chat",
+  "preserve_excel": true,
+  "mock_response": {
+    "choices": [
+      {
+        "finish_reason": "stop",
+        "message": { "content": "Xin chào, thế giới" }
+      }
+    ]
+  },
+  "expected_l5_text": "\"Xin chào, thế giới\""
+}

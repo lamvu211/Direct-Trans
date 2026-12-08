@@ -83,6 +83,9 @@ class TestRoamingToLocalMigration(unittest.TestCase):
             self.assertTrue(roaming_cfg.is_file())
             roaming_after = json.loads(roaming_cfg.read_text(encoding="utf-8"))
             self.assertEqual(roaming_after["translation_provider"], "groq")
+            self.assertEqual(roaming_after["api_keys"]["groq"], "")
+            self.assertTrue(roaming_after.get("_roaming_secrets_retired"))
+            self.assertTrue((roaming_cfg.parent / "roaming_keys_retired.json").is_file())
             self.assertEqual(cfg.data["config_version"], CONFIG_VERSION_V3)
             self.assertEqual(cfg.data["api_keys"]["groq"], dpapi_blob)
             self.assertEqual(cfg.get_api_key("groq"), "")  # hex invalid; blob preserved
@@ -296,10 +299,21 @@ class TestRoamingToLocalMigration(unittest.TestCase):
             ):
                 run_config_migration_hook()
 
-                meta_path = root / "Local" / "DirectTrans" / "migration.json"
-                self.assertTrue(meta_path.is_file())
-                payload = json.loads(meta_path.read_text(encoding="utf-8"))
-                self.assertEqual(payload.get("source_kind"), "roaming")
+        meta = root / "Local" / "DirectTrans" / "migration.json"
+        local_dir = root / "Local" / "DirectTrans"
+        self.assertTrue(meta.is_file())
+        payload = json.loads(meta.read_text(encoding="utf-8"))
+        self.assertEqual(payload.get("source_kind"), "roaming")
+        self.assertEqual(payload.get("from_schema"), 0)
+        self.assertEqual(payload.get("to_schema"), CONFIG_VERSION_V3)
+        self.assertEqual(payload.get("config_version"), CONFIG_VERSION_V3)
+        backup_path = payload.get("backup_path")
+        self.assertIsInstance(backup_path, str)
+        self.assertTrue(backup_path.endswith(".bak"))
+        self.assertIn("pre-v3", os.path.basename(backup_path))
+        self.assertTrue(os.path.isfile(backup_path))
+        backups = list(local_dir.glob("config.json.pre-v3*.bak"))
+        self.assertGreaterEqual(len(backups), 1)
 
 
 if __name__ == "__main__":

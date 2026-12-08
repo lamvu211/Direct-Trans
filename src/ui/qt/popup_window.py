@@ -596,6 +596,10 @@ class QtPopupWindow:
             "font_increase_tip": "Tăng cỡ chữ",
             "font_size_edit_tip": "Nhấp để gõ cỡ chữ (9–36)",
             "err_api_key_msg": "Vui lòng mở Settings để nhập API Key.",
+            "truncated_banner": (
+                "⚠ Bản dịch có thể bị cắt ngắn (truncated). "
+                "Replace bị tắt — bạn vẫn có thể Copy."
+            ),
         },
         "en": {
             "title_prefix": "Translate",
@@ -611,6 +615,10 @@ class QtPopupWindow:
             "font_increase_tip": "Increase font size",
             "font_size_edit_tip": "Click to type font size (9–36)",
             "err_api_key_msg": "Please open Settings to enter your API Key.",
+            "truncated_banner": (
+                "⚠ Translation may be incomplete (truncated). "
+                "Replace is disabled — you can still Copy."
+            ),
         },
         "ko": {
             "title_prefix": "번역",
@@ -691,6 +699,7 @@ class QtPopupWindow:
         self.selection_state = None
         self._copy_reset_timer: QTimer | None = None
         self._error_message: str | None = None
+        self._truncated = False
         self._state = STATE_READY
         self._popup_focus_engaged = False
         self._source_root_hwnd: int | None = None
@@ -722,10 +731,12 @@ class QtPopupWindow:
         provider_key: str = None,
         clipboard_hints: dict | None = None,
         selection_state: dict | None = None,
+        truncated: bool = False,
     ):
         self._ensure_app()
         self._closing = False
         self._error_message = None
+        self._truncated = bool(truncated)
         self._popup_focus_engaged = False
         self._outside_click_grace_until = time.monotonic() + _OUTSIDE_CLICK_GRACE_SEC
         self.original_rtf = original_rtf
@@ -1202,6 +1213,11 @@ class QtPopupWindow:
     def _sync_provider_notice(self) -> None:
         if not self._provider_notice:
             return
+        if self._truncated and self._state == STATE_READY and self.translated_text:
+            t = self._t()
+            self._provider_notice.setText(t.get("truncated_banner", ""))
+            self._provider_notice.show()
+            return
         key = self.provider_key or (self.config.get_provider() if self.config else None)
         needs_key = (
             key in PROVIDERS_NEED_API_KEY
@@ -1235,6 +1251,7 @@ class QtPopupWindow:
         translated_text: str | None,
         provider_key: str | None,
         error_msg: str | None = None,
+        truncated: bool = False,
     ) -> None:
         if token != self._retranslate_token:
             return
@@ -1243,7 +1260,11 @@ class QtPopupWindow:
             self._sync_provider_notice()
             return
         if translated_text is not None:
-            self.update_text(translated_text, provider_key=provider_key)
+            self.update_text(
+                translated_text,
+                provider_key=provider_key,
+                truncated=truncated,
+            )
         self._sync_provider_notice()
 
     def _place_on_monitor(self, win: QWidget):
@@ -1312,7 +1333,12 @@ class QtPopupWindow:
 
     def _sync_action_buttons(self) -> None:
         can_copy = self._state == STATE_READY and bool(self.translated_text)
-        can_replace = can_copy and bool(self.target_lang_code) and bool(self.original_hwnd)
+        can_replace = (
+            can_copy
+            and bool(self.target_lang_code)
+            and bool(self.original_hwnd)
+            and not self._truncated
+        )
         if _is_qt_valid(self.copy_btn):
             self.copy_btn.setEnabled(can_copy)
         if _is_qt_valid(self.replace_btn):
@@ -1321,8 +1347,14 @@ class QtPopupWindow:
             can_change_provider = self._state in (STATE_READY, STATE_ERROR)
             self.provider_combo.setEnabled(can_change_provider)
 
-    def update_text(self, translated_text: str, provider_key: str = None):
+    def update_text(
+        self,
+        translated_text: str,
+        provider_key: str = None,
+        truncated: bool = False,
+    ):
         self.translated_text = translated_text
+        self._truncated = bool(truncated)
         self._state = STATE_READY
         if provider_key:
             self.provider_key = provider_key
@@ -1335,6 +1367,7 @@ class QtPopupWindow:
 
     def show_error(self, error_msg: str):
         self.translated_text = None
+        self._truncated = False
         self._error_message = error_msg
         self._state = STATE_ERROR
         if not self.text_widget or not self.window or not _is_qt_valid(self.window):

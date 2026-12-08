@@ -12,6 +12,7 @@ from constants import (
     PROVIDER_GROQ,
     PROVIDER_GOOGLE_FREE,
 )
+from translation.parsed import ParsedTranslation, parse_simple_text
 from translator import TranslationManager, TranslationError, TranslationBackend
 
 _REDACTED = "redacted_thinking"
@@ -23,7 +24,9 @@ class StubBackend(TranslationBackend):
         self.error = error
         self.calls = []
 
-    def translate(self, text: str, target_lang_name: str, target_lang_code: str, **kwargs) -> str:
+    def translate(
+        self, text: str, target_lang_name: str, target_lang_code: str, **kwargs
+    ) -> ParsedTranslation:
         self.calls.append({
             'text': text,
             'target_lang_name': target_lang_name,
@@ -32,7 +35,7 @@ class StubBackend(TranslationBackend):
         })
         if self.error:
             raise self.error
-        return self.result
+        return parse_simple_text(self.result or "")
 
 
 class MockConfig:
@@ -56,6 +59,12 @@ class MockConfig:
 
     def get_nvidia_model(self):
         return 'nvidia-test'
+
+    def get_provider_model(self, provider):
+        return {
+            PROVIDER_GEMINI: "gemini-test",
+            PROVIDER_GROQ: "groq-test",
+        }.get(provider, "model-test")
 
 
 

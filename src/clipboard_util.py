@@ -148,36 +148,22 @@ class ClipboardUtil:
         Pad or merge translated lines so line count matches the original selection.
         Preserves intentional blank lines from the source for RTF / Word paste.
         """
-        if not original_text:
-            return translated_text
-        orig = ClipboardUtil._split_logical_lines(original_text)
-        trans = ClipboardUtil._split_logical_lines(translated_text)
-        if len(orig) == len(trans):
-            return translated_text
+        from translation.layout import align_translated_line_structure_with_meta
 
-        trans_nonempty = [line for line in trans if line.strip()]
-        out: list[str] = []
-        ti = 0
-        for line in orig:
-            if not line.strip():
-                out.append("")
-                continue
-            if ti < len(trans_nonempty):
-                out.append(trans_nonempty[ti])
-                ti += 1
-            else:
-                out.append("")
-        if ti < len(trans_nonempty):
-            for j in range(len(out) - 1, -1, -1):
-                if out[j]:
-                    out[j] = out[j] + "\n" + "\n".join(trans_nonempty[ti:])
-                    break
-            else:
-                out.append("\n".join(trans_nonempty[ti:]))
+        aligned, _ = align_translated_line_structure_with_meta(
+            original_text, translated_text
+        )
+        return aligned
 
-        if "\r\n" in original_text:
-            return "\r\n".join(out)
-        return "\n".join(out)
+    @staticmethod
+    def align_translated_line_structure_with_meta(
+        original_text: str, translated_text: str
+    ) -> tuple[str, bool]:
+        from translation.layout import align_translated_line_structure_with_meta
+
+        return align_translated_line_structure_with_meta(
+            original_text, translated_text
+        )
 
     @staticmethod
     def should_prefer_unicode_paste(
