@@ -1173,6 +1173,13 @@ begin
         else
           LogLine('Uninstall failed to fully delete user data directory: ' + DataDir);
       end;
+      DataDir := GetRoamingDataDir();
+      if DirExists(DataDir) then begin
+        if DelTree(DataDir, True, True, True) then
+          LogLine('Uninstall deleted Roaming user data directory: ' + DataDir)
+        else
+          LogLine('Uninstall failed to fully delete Roaming user data directory: ' + DataDir);
+      end;
     end else
       LogLine('Uninstall preserved user data directory: ' + GetLocalDataDir());
 

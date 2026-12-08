@@ -86,6 +86,9 @@ class TestRoamingToLocalMigration(unittest.TestCase):
             self.assertTrue(roaming_cfg.is_file())
             roaming_after = json.loads(roaming_cfg.read_text(encoding="utf-8"))
             self.assertEqual(roaming_after["translation_provider"], "groq")
+            self.assertEqual(roaming_after["api_keys"]["groq"], "")
+            self.assertTrue(roaming_after.get("_roaming_secrets_retired"))
+            self.assertTrue((roaming_cfg.parent / "roaming_keys_retired.json").is_file())
             self.assertEqual(cfg.data["config_version"], CONFIG_VERSION_V3)
             self.assertEqual(cfg.data["api_keys"]["groq"], dpapi_blob)
             self.assertEqual(cfg.get_api_key("groq"), "")  # hex invalid; blob preserved

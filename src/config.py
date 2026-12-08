@@ -25,13 +25,20 @@ from constants import (
     POPUP_WINDOW_MIN_WIDTH,
     PROVIDER_GEMINI,
     PROVIDER_GROQ,
+    PROVIDER_MISTRAL,
     PROVIDER_NVIDIA,
+    PROVIDER_OPENROUTER,
     PROVIDER_GOOGLE_FREE,
     PROVIDERS_NEED_API_KEY,
 )
 from provider_registry import all_provider_specs, get_provider_spec
 
 CONFIG_VERSION_V3 = 1
+MAX_CONFIG_BACKUPS = 5
+
+
+class ConfigEncryptionError(RuntimeError):
+    """DPAPI unavailable — refuse to persist API key material (fail-closed)."""
 
 
 def _default_api_keys() -> dict:
@@ -119,16 +126,124 @@ def _write_json_atomic(path: str, payload: dict) -> None:
         raise
 
 
+def _prune_config_backups(directory: str, *, stem: str = "config.json") -> None:
+    """Keep at most MAX_CONFIG_BACKUPS config.json.*.bak files in directory."""
+    prefix = f"{stem}."
+    backups: list[tuple[float, str]] = []
+    try:
+        names = os.listdir(directory)
+    except OSError:
+        return
+    for name in names:
+        if not name.startswith(prefix) or not name.endswith(".bak"):
+            continue
+        full = os.path.join(directory, name)
+        if not os.path.isfile(full):
+            continue
+        try:
+            backups.append((os.path.getmtime(full), full))
+        except OSError:
+            continue
+    backups.sort(key=lambda item: item[0], reverse=True)
+    for _, old_path in backups[MAX_CONFIG_BACKUPS:]:
+        try:
+            os.remove(old_path)
+            logging.info("Pruned old config backup: %s", old_path)
+        except OSError as e:
+            logging.warning("Failed to prune config backup %s: %s", old_path, e)
+
+
 def _backup_file(path: str, tag: str) -> str | None:
     if not os.path.isfile(path):
         return None
     backup_path = _unique_backup_path(path, tag)
     try:
         shutil.copy2(path, backup_path)
+        parent = os.path.dirname(os.path.abspath(path))
+        _prune_config_backups(parent, stem=os.path.basename(path))
         return backup_path
     except OSError as e:
         logging.warning("Failed to back up %s to %s: %s", path, backup_path, e)
         return None
+
+
+def _retire_roaming_secrets_if_needed() -> None:
+    """
+    After Local schema-1 config exists, strip API key material from Roaming copy.
+    Idempotent; keeps Roaming config shell + pre-retire .bak for rollback.
+    """
+    local_path = local_config_path()
+    local_data, local_err = _read_config_json(local_path) if os.path.isfile(local_path) else (None, None)
+    if local_err is not None or not local_data:
+        return
+    try:
+        version = int(local_data.get("config_version", 0))
+    except (TypeError, ValueError):
+        return
+    if version < CONFIG_VERSION_V3:
+        return
+
+    roaming_path = roaming_config_path()
+    roaming_dir = os.path.dirname(roaming_path)
+    marker_path = os.path.join(roaming_dir, "roaming_keys_retired.json")
+    if os.path.isfile(marker_path):
+        return
+    if not os.path.isfile(roaming_path):
+        return
+
+    roaming_data, roaming_err = _read_config_json(roaming_path)
+    if roaming_err is not None or not roaming_data:
+        return
+
+    keys = roaming_data.get("api_keys")
+    if not isinstance(keys, dict) or not any(keys.values()):
+        return
+
+    _backup_file(roaming_path, f"pre-retire-{_timestamp_suffix()}.bak")
+    for key_id in list(keys.keys()):
+        keys[key_id] = ""
+    roaming_data["api_keys"] = keys
+    roaming_data["_roaming_secrets_retired"] = True
+    roaming_data["config_migrated_to_local"] = local_path
+    _write_json_atomic(roaming_path, roaming_data)
+    os.makedirs(roaming_dir, exist_ok=True)
+    _write_json_atomic(
+        marker_path,
+        {
+            "event": "roaming_secrets_retired",
+            "timestamp": datetime.now().isoformat(timespec="seconds"),
+            "local_config": local_path,
+            "roaming_config": roaming_path,
+            "rollback_note": (
+                "Restore Roaming config.json from config.json.pre-retire-*.bak if needed."
+            ),
+        },
+    )
+    _prune_config_backups(roaming_dir)
+    logging.info("Retired API key material from Roaming config at %s", roaming_path)
+
+
+def delete_user_data_directories() -> dict[str, bool]:
+    """
+    Delete LocalAppData and Roaming DirectTrans folders (installer /DELETEUSERDATA=1).
+    Returns {local: ok, roaming: ok} for each path that existed.
+    """
+    result: dict[str, bool] = {"local": False, "roaming": False}
+
+    def _remove_tree(path: str, key: str) -> None:
+        if not os.path.isdir(path):
+            return
+        try:
+            shutil.rmtree(path)
+            result[key] = True
+            logging.info("Deleted user data directory: %s", path)
+        except OSError as e:
+            logging.warning("Failed to delete user data directory %s: %s", path, e)
+
+    _remove_tree(local_config_dir(), "local")
+    roaming_dir = os.path.dirname(roaming_config_path())
+    _remove_tree(roaming_dir, "roaming")
+    return result
 
 
 def _record_migration_meta(local_dir: str, *, source_kind: str, source_path: str) -> None:
@@ -177,6 +292,8 @@ def _copy_migrate_source_to_local(source_path: str, *, source_kind: str) -> None
     data["config_version"] = CONFIG_VERSION_V3
     _write_json_atomic(local_path, data)
     _record_migration_meta(local_dir, source_kind=source_kind, source_path=source_path)
+    if source_kind == "roaming":
+        _retire_roaming_secrets_if_needed()
     logging.info(
         "Migrated config from %s (%s) to %s (config_version=%s); source preserved.",
         source_path,
@@ -267,6 +384,7 @@ class Config:
         self._theme_listener = None
         self.data = self._load()
         self._migrate_legacy_providers()
+        _retire_roaming_secrets_if_needed()
         if getattr(sys, "frozen", False) and not is_windows_autostart_launch():
             self.reset_provider_models_to_defaults()
 
@@ -289,10 +407,30 @@ class Config:
         except (TypeError, ValueError):
             version = 0
 
-        provider = self.data.get("translation_provider")
-        if version < CONFIG_VERSION_V3 and provider in ("mistral", "openrouter"):
-            self.data["translation_provider"] = PROVIDER_NVIDIA
+        keys = self.data.setdefault("api_keys", {})
+        if self.data.get("translation_provider") == "mistral":
+            self.data["translation_provider"] = PROVIDER_OPENROUTER
             changed = True
+
+        mistral_key = (keys.get("mistral") or keys.get(PROVIDER_MISTRAL) or "").strip()
+        openrouter_key = (keys.get(PROVIDER_OPENROUTER) or "").strip()
+        if mistral_key and not openrouter_key:
+            keys[PROVIDER_OPENROUTER] = keys.get("mistral") or keys.get(PROVIDER_MISTRAL)
+            changed = True
+
+        if version < CONFIG_VERSION_V3:
+            models = self.data.setdefault("models", copy.deepcopy(_default_models()))
+            if self.data.get("mistral_model"):
+                if not models.get(PROVIDER_MISTRAL):
+                    models[PROVIDER_MISTRAL] = self.data["mistral_model"]
+                    changed = True
+            if self.data.get("openrouter_model"):
+                if not models.get(PROVIDER_OPENROUTER):
+                    models[PROVIDER_OPENROUTER] = self.data["openrouter_model"]
+                    changed = True
+            if not self.data.get("nvidia_model"):
+                self.data["nvidia_model"] = NVIDIA_DEFAULT_MODEL
+                changed = True
 
         if self.data.pop("fallback_enabled", None) is not None:
             changed = True
@@ -300,27 +438,6 @@ class Config:
             changed = True
         if self.data.pop("fast_mode", None) is not None:
             changed = True
-
-        keys = self.data.setdefault("api_keys", {})
-        for legacy in ("mistral", "openrouter"):
-            if legacy in keys:
-                if not keys.get(PROVIDER_NVIDIA):
-                    keys[PROVIDER_NVIDIA] = keys.get(legacy, "")
-                keys.pop(legacy, None)
-                changed = True
-
-        if version < CONFIG_VERSION_V3:
-            if "mistral_model" in self.data:
-                self.data.pop("mistral_model", None)
-                changed = True
-            if "openrouter_model" in self.data:
-                if not self.data.get("nvidia_model"):
-                    self.data["nvidia_model"] = NVIDIA_DEFAULT_MODEL
-                self.data.pop("openrouter_model", None)
-                changed = True
-            elif not self.data.get("nvidia_model"):
-                self.data["nvidia_model"] = NVIDIA_DEFAULT_MODEL
-                changed = True
 
         keys = self.data.setdefault("api_keys", {})
         for spec in all_provider_specs():
@@ -513,12 +630,14 @@ class Config:
             )
             return f"{self._DPAPI_PREFIX}{encrypted_bytes.hex()}"
         except Exception as e:
-            logging.warning(
-                "DPAPI encryption unavailable (%s); storing API key with base64 fallback.",
+            logging.error(
+                "DPAPI encryption unavailable (%s); refusing to store API key.",
                 e,
             )
-            encoded = base64.b64encode(plain_text.encode('utf-8')).decode('ascii')
-            return f"{self._FALLBACK_B64_PREFIX}{encoded}"
+            raise ConfigEncryptionError(
+                "Could not encrypt the API key securely (DPAPI unavailable). "
+                "Sign in to Windows with the same user account or contact support."
+            ) from e
 
     def _decrypt_key(self, stored: str) -> str:
         if not stored:
