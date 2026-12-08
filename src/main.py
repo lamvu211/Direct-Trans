@@ -5,6 +5,15 @@ Orchestrates all components: config, tray, hotkeys, translation, clipboard, popu
 
 import sys
 import os
+
+if "--apply-update" in sys.argv:
+    _base = sys._MEIPASS if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+    if _base not in sys.path:
+        sys.path.insert(0, _base)
+    from update_coordinator import run_apply_update_cli
+
+    raise SystemExit(run_apply_update_cli(sys.argv[1:]))
+
 import time
 import win32event
 import win32api
@@ -178,6 +187,7 @@ from clipboard_util import ClipboardUtil
 from popup_window import PopupWindow
 from settings_window import SettingsWindow
 from updater import check_for_updates_in_background, schedule_daily_update_check
+from update_service import UpdateService
 
 
 class DirectTransApp:
@@ -185,6 +195,8 @@ class DirectTransApp:
         self.config = Config()
         self._heal_auto_start_path()
         self.translator = TranslationManager(self.config)
+        self.update_service = UpdateService(self.config)
+        self._ready_prompt_shown_for: str = ""
         self.enabled = True
         self._gui_ready = False
         self.tray = None
@@ -480,8 +492,24 @@ class DirectTransApp:
         else:
             self._dismiss_startup_splash()
 
-        self._schedule_ms(5000, lambda: check_for_updates_in_background(None, self.config))
-        schedule_daily_update_check(self._schedule_ms, self.config, hour=9, minute=0)
+        self.update_service.subscribe(self._on_update_event)
+        self._schedule_ms(
+            5000,
+            lambda: check_for_updates_in_background(
+                None,
+                self.config,
+                update_service=self.update_service,
+                on_restart_to_update=self._restart_to_apply_update,
+            ),
+        )
+        schedule_daily_update_check(
+            self._schedule_ms,
+            self.config,
+            hour=9,
+            minute=0,
+            update_service=self.update_service,
+            on_restart_to_update=self._restart_to_apply_update,
+        )
 
         print("DirectTrans is running. Use system tray icon to access settings.")
         logging.info("DirectTrans initialized and running.")
@@ -887,6 +915,8 @@ class DirectTransApp:
                 self.hotkey_manager,
                 on_before_api_test=self.cancel_ongoing_translations,
                 on_ui_language_changed=self._refresh_tray_menu,
+                update_service=self.update_service,
+                on_restart_to_update=self._restart_to_apply_update,
             )
             self.settings_window.show()
             self._schedule_startup_settings_focus()
@@ -976,6 +1006,33 @@ class DirectTransApp:
             else:
                 self.hotkey_manager.unregister_all()
 
+    def _on_update_event(self, event_name: str, payload: dict) -> None:
+        if event_name != "update_ready":
+            return
+        ver = str(payload.get("version", "") or "")
+        if not ver or ver == self._ready_prompt_shown_for:
+            return
+        self._ready_prompt_shown_for = ver
+
+        def _prompt():
+            from ui.qt.updater_dialog import show_update_ready_dialog
+
+            show_update_ready_dialog(
+                self.config,
+                ver,
+                on_restart=self._restart_to_apply_update,
+            )
+
+        run_on_main = getattr(self, "_run_on_main", None)
+        if run_on_main:
+            run_on_main(_prompt)
+
+    def _restart_to_apply_update(self) -> None:
+        from config import is_windows_autostart_launch
+
+        if self.update_service.request_apply_on_restart(autostart=is_windows_autostart_launch()):
+            self._quit(exit_reason="apply")
+
     def _quit(self, exit_reason: str = "user_quit"):
         """
         Quit the application. 
@@ -1034,6 +1091,19 @@ def run_app(win32_startup_splash=None) -> None:
     app = DirectTransApp()
     app._record_launch_identity_if_managed()
     app._win32_startup_splash = win32_startup_splash
+
+    from config import is_windows_autostart_launch
+
+    if app.update_service.apply_pending_at_startup(autostart=is_windows_autostart_launch()):
+        app._record_launch_exit_if_managed(reason="apply")
+        app._dismiss_startup_splash()
+        if hasattr(sys, "app_mutex") and sys.app_mutex:
+            try:
+                win32api.CloseHandle(sys.app_mutex)
+            except Exception:
+                pass
+        os._exit(0)
+
     app.run()
 
 

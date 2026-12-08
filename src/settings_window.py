@@ -21,6 +21,8 @@ class SettingsWindow:
         hotkey_manager=None,
         on_before_api_test=None,
         on_ui_language_changed=None,
+        update_service=None,
+        on_restart_to_update=None,
     ):
         self.root = root  # kept for popup / legacy references
         self.config = config
@@ -29,6 +31,8 @@ class SettingsWindow:
         self.hotkey_manager = hotkey_manager
         self.on_before_api_test = on_before_api_test
         self.on_ui_language_changed = on_ui_language_changed
+        self.update_service = update_service
+        self.on_restart_to_update = on_restart_to_update
         self.window = None
         self._qt: QtSettingsWindow | None = None
 
@@ -59,6 +63,8 @@ class SettingsWindow:
                 self.hotkey_manager,
                 on_before_api_test=self.on_before_api_test,
                 on_ui_language_changed=self.on_ui_language_changed,
+                update_service=self.update_service,
+                on_restart_to_update=self.on_restart_to_update,
             )
             self.window = self._qt
             if getattr(sys, "frozen", False):

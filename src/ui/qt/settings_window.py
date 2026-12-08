@@ -53,6 +53,8 @@ class QtSettingsWindow(QWidget):
         hotkey_manager=None,
         on_before_api_test=None,
         on_ui_language_changed=None,
+        update_service=None,
+        on_restart_to_update=None,
     ):
         super().__init__()
         self.config = config
@@ -61,6 +63,8 @@ class QtSettingsWindow(QWidget):
         self.hotkey_manager = hotkey_manager
         self.on_before_api_test = on_before_api_test
         self.on_ui_language_changed = on_ui_language_changed
+        self.update_service = update_service
+        self.on_restart_to_update = on_restart_to_update
         self.current_lang = self.config.data.get("ui_language", "vi")
 
         self.setObjectName("root")
@@ -294,6 +298,18 @@ class QtSettingsWindow(QWidget):
     def _check_updates_now(self):
         from updater import check_for_updates_in_background
 
+        if self.update_service is not None:
+            st = self.update_service.get_status()
+            if st.state == "ready" and st.ready_version:
+                from ui.qt.updater_dialog import show_update_ready_dialog
+
+                show_update_ready_dialog(
+                    self.config,
+                    st.ready_version,
+                    on_restart=self.on_restart_to_update,
+                )
+                return
+
         def on_finish(status, val):
             if not shiboken6.isValid(self) or not shiboken6.isValid(self._update_btn):
                 return
@@ -311,8 +327,18 @@ class QtSettingsWindow(QWidget):
                     self._update_btn.setToolTip(self._t().get("update_tip", "Kiểm tra cập nhật"))
 
                 schedule_ms(2500, _reset_update_btn)
+            elif status == "ready":
+                self._update_btn.setText("↻ " + t.get("update_btn_header", "Cập nhật"))
+                self._update_btn.setToolTip(f"v{val}")
 
-        check_for_updates_in_background(None, self.config, force=True, on_finish=on_finish)
+        check_for_updates_in_background(
+            None,
+            self.config,
+            force=True,
+            on_finish=on_finish,
+            update_service=self.update_service,
+            on_restart_to_update=self.on_restart_to_update,
+        )
 
     def _on_provider_changed(self, name: str):
         key = self._provider_map.get(name, DEFAULT_PROVIDER)

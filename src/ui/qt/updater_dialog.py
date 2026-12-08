@@ -99,3 +99,78 @@ def show_update_dialog(config, latest_tag: str, _release_name: str = "") -> None
         layout.addWidget(btn)
 
     dialog.exec()
+
+
+def show_update_ready_dialog(config, ready_version: str, on_restart=None, on_later=None) -> None:
+    """Prompt user when staged update is verified and ready (Spec §6: Restart / Later, no Quit apply)."""
+    ui_lang = config.data.get("ui_language", "vi") if config else "vi"
+    ver_label = f"v{ready_version.lstrip('vV')}"
+    strings = {
+        "vi": {
+            "title": "Bản cập nhật đã sẵn sàng",
+            "message": (
+                f"Phiên bản {ver_label} đã được tải về và kiểm tra toàn vẹn (đang dùng v{APP_VERSION}).\n"
+                "Bấm Restart để cập nhật ngay, hoặc Để sau để áp dụng vào lần mở app kế tiếp."
+            ),
+            "restart_btn": "Restart để cập nhật",
+            "later_btn": "Để sau",
+        },
+        "en": {
+            "title": "Update Ready",
+            "message": (
+                f"Version {ver_label} has been downloaded and integrity-checked (current v{APP_VERSION}).\n"
+                "Click Restart to apply now, or Later to apply on the next app launch."
+            ),
+            "restart_btn": "Restart to Update",
+            "later_btn": "Later",
+        },
+    }
+    s = strings.get(ui_lang, strings["en"])
+
+    dialog = QDialog()
+    dialog.setObjectName("root")
+    dialog.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    theme_id = config.get_ui_theme() if config else "midnight_gold"
+    apply_theme(dialog, theme_id)
+    dialog.setWindowTitle(f"DirectTrans — {s['title']}")
+    dialog.setModal(True)
+    dialog.setMinimumWidth(380)
+
+    icon_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "assets", "icon.ico"
+    )
+    if os.path.exists(icon_path):
+        dialog.setWindowIcon(QIcon(icon_path))
+
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(16, 16, 16, 16)
+    layout.setSpacing(10)
+
+    msg_lbl = QLabel(s["message"])
+    msg_lbl.setObjectName("tagline")
+    msg_lbl.setWordWrap(True)
+    layout.addWidget(msg_lbl)
+
+    def _handle_restart():
+        dialog.accept()
+        if on_restart:
+            on_restart()
+
+    def _handle_later():
+        dialog.reject()
+        if on_later:
+            on_later()
+
+    restart_btn = QPushButton(s["restart_btn"])
+    restart_btn.setObjectName("cta")
+    apply_control_height(restart_btn, 28)
+    restart_btn.clicked.connect(_handle_restart)
+    layout.addWidget(restart_btn)
+
+    later_btn = QPushButton(s["later_btn"])
+    later_btn.setObjectName("ghost")
+    apply_control_height(later_btn, 28)
+    later_btn.clicked.connect(_handle_later)
+    layout.addWidget(later_btn)
+
+    dialog.exec()

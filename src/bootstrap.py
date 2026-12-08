@@ -8,6 +8,11 @@ import sys
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+if "--apply-update" in sys.argv:
+    from update_coordinator import run_apply_update_cli
+
+    raise SystemExit(run_apply_update_cli(sys.argv[1:]))
+
 _win32_splash = None
 if getattr(sys, "frozen", False):
     from ui.dpi_util import enable_process_dpi_awareness
