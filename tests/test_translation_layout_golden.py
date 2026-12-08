@@ -13,6 +13,7 @@ from translation.layout import finalize_translation_output
 from translation.parsed import (
     clean_parsed,
     parse_anthropic_messages,
+    parse_gemini_response,
     parse_openai_chat_completion,
     require_non_empty,
 )
@@ -40,6 +41,8 @@ def _parse_mock(fixture: dict):
         )
     elif parser == "anthropic":
         parsed = parse_anthropic_messages(data, "Test")
+    elif parser == "gemini":
+        parsed = parse_gemini_response(data)
     else:
         raise ValueError(f"unknown parser {parser}")
     return require_non_empty(clean_parsed(parsed), "Test")

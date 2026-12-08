@@ -38,6 +38,22 @@
         ]
       },
       "expected_text": "Hello"
+    },
+    {
+      "parser": "gemini",
+      "mock_response": {
+        "candidates": [
+          {
+            "content": {
+              "parts": [
+                { "text": "internal reasoning", "thought": true },
+                { "text": "Xin chào" }
+              ]
+            }
+          }
+        ]
+      },
+      "expected_text": "Xin chào"
     }
   ]
 }

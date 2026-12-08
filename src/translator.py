@@ -45,6 +45,7 @@ _NON_RETRIABLE_CODES = frozenset({
     "HTTP_400",
     "HTTP_401",
     "HTTP_403",
+    "HTTP_404",
     "HTTP_429",
     "HTTP_500",
     "HTTP_503",
@@ -60,6 +61,8 @@ def _http_error_code(status_code: int) -> str:
         return "HTTP_401"
     if status_code == 403:
         return "HTTP_403"
+    if status_code == 404:
+        return "HTTP_404"
     if status_code == 429:
         return "HTTP_429"
     if status_code == 500:
@@ -168,6 +171,32 @@ def format_model_unavailable_error(provider_label: str, status_code: int, detail
     if detail:
         return f"{hint} ({detail})"
     return hint
+
+
+def _remap_model_http_error(exc: TranslationError, provider_label: str) -> TranslationError:
+    """Map OpenAI-compatible / Anthropic model 400/404 to actionable Settings hint."""
+    code = getattr(exc, "code", None)
+    if code not in ("HTTP_400", "HTTP_404"):
+        return exc
+    lowered = str(exc).lower()
+    model_related = code == "HTTP_404" or any(
+        token in lowered
+        for token in (
+            "model",
+            "not found",
+            "not_found",
+            "does not exist",
+            "unknown model",
+            "invalid model",
+        )
+    )
+    if not model_related:
+        return exc
+    status = 404 if code == "HTTP_404" else 400
+    return TranslationError(
+        format_model_unavailable_error(provider_label, status),
+        code=code,
+    )
 
 
 @dataclass(frozen=True)
@@ -279,8 +308,17 @@ class BaseHTTPTranslator(TranslationBackend):
             return resp.json()
         except requests.exceptions.HTTPError as e:
             status_code = e.response.status_code if e.response is not None else 0
+            body_hint = ""
+            if e.response is not None:
+                try:
+                    body_hint = (e.response.text or "")[:400]
+                except Exception:
+                    body_hint = ""
+            message = f"API error ({status_code}): {e}"
+            if body_hint:
+                message = f"{message} {body_hint}"
             raise TranslationError(
-                _sanitize_error_message(f"API error ({status_code}): {e}"),
+                _sanitize_error_message(message),
                 code=_http_error_code(status_code),
             )
         except requests.exceptions.Timeout as e:
@@ -411,8 +449,8 @@ class GeminiTranslator(BaseHTTPTranslator):
                 timeout=self._http_timeout(kwargs),
             )
             return _finalize_parsed(parse_gemini_response(data), "Gemini")
-        except TranslationError:
-            raise
+        except TranslationError as e:
+            raise _remap_model_http_error(e, "Gemini")
         except (KeyError, IndexError, TypeError) as e:
             raise TranslationError(f"Unexpected Gemini response format: {e}", code="PARSE")
 
@@ -453,8 +491,8 @@ class GroqTranslator(BaseHTTPTranslator):
                 timeout=self._http_timeout(kwargs),
             )
             return _finalize_parsed(parse_openai_chat_completion(data, "Groq"), "Groq")
-        except TranslationError:
-            raise
+        except TranslationError as e:
+            raise _remap_model_http_error(e, "Groq")
         except (KeyError, IndexError, TypeError) as e:
             raise TranslationError(f"Unexpected Groq response format: {e}", code="PARSE")
 
@@ -496,8 +534,8 @@ class NvidiaTranslator(BaseHTTPTranslator):
             return _finalize_parsed(
                 parse_openai_chat_completion(data, "NVIDIA NIM"), "NVIDIA NIM"
             )
-        except TranslationError:
-            raise
+        except TranslationError as e:
+            raise _remap_model_http_error(e, "NVIDIA NIM")
         except (KeyError, IndexError, TypeError) as e:
             raise TranslationError(f"Unexpected NVIDIA NIM response format: {e}", code="PARSE")
 
@@ -570,12 +608,7 @@ class OpenAIChatTranslator(BaseHTTPTranslator):
                 self._provider_label,
             )
         except TranslationError as e:
-            if getattr(e, "code", None) in ("HTTP_400", "HTTP_404") and "model" in str(e).lower():
-                raise TranslationError(
-                    format_model_unavailable_error(self._provider_label, 400),
-                    code=e.code,
-                ) from e
-            raise
+            raise _remap_model_http_error(e, self._provider_label)
         except (KeyError, IndexError, TypeError) as e:
             raise TranslationError(
                 f"Unexpected {self._provider_label} response format: {e}", code="PARSE"
@@ -625,8 +658,8 @@ class AnthropicMessagesTranslator(BaseHTTPTranslator):
                 parse_anthropic_messages(data, self._provider_label),
                 self._provider_label,
             )
-        except TranslationError:
-            raise
+        except TranslationError as e:
+            raise _remap_model_http_error(e, self._provider_label)
         except (KeyError, IndexError, TypeError) as e:
             raise TranslationError(
                 f"Unexpected {self._provider_label} response format: {e}", code="PARSE"

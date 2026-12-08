@@ -138,6 +138,18 @@ def parse_anthropic_messages(data: dict, provider_label: str) -> ParsedTranslati
     )
 
 
+def _gemini_part_is_thought(part: dict) -> bool:
+    """Skip Gemini thought/reasoning parts (thought: true) from user-visible text."""
+    if not isinstance(part, dict):
+        return True
+    thought = part.get("thought")
+    if thought is True:
+        return True
+    if isinstance(thought, str) and thought.strip().lower() in ("true", "1", "yes"):
+        return True
+    return False
+
+
 def parse_gemini_response(data: dict) -> ParsedTranslation:
     feedback = data.get("promptFeedback") or {}
     block_reason = feedback.get("blockReason")
@@ -174,7 +186,7 @@ def parse_gemini_response(data: dict) -> ParsedTranslation:
         for part in parts
         if isinstance(part, dict)
         and part.get("text")
-        and not part.get("thought")
+        and not _gemini_part_is_thought(part)
     ]
     text = "".join(chunks).strip()
     truncated = _is_truncated_finish(finish) or finish_upper == "MAX_TOKENS"
