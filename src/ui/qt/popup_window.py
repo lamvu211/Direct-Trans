@@ -1307,11 +1307,21 @@ class QtPopupWindow:
         title = f"{t['title_prefix']} → {target_lang_display}" if target_lang_display else "DirectTrans"
         if self.window:
             self.window.setWindowTitle(title)
+        self.sync_provider_from_config()
         self.begin_retranslate()
         if self.window and _is_qt_valid(self.window):
-            if not self.window.isVisible():
-                self.window.show()
-            self.window.raise_()
+            win = self.window
+            self._clamp_window_size()
+            if not win.isVisible():
+                win.show()
+            self._clamp_popup_position_in_work_area(win)
+            QTimer.singleShot(
+                0,
+                lambda w=win: self._clamp_popup_position_in_work_area(w)
+                if self.window is w and _is_qt_valid(w)
+                else None,
+            )
+            win.raise_()
             _start_foreground_watch()
 
     def cancel_in_flight_work(self) -> None:
@@ -1348,6 +1358,18 @@ class QtPopupWindow:
     def _place_on_monitor(self, win: QWidget):
         """Legacy hook; sizing handled in _apply_popup_window_size."""
         self._apply_popup_window_size(win)
+
+    def _clamp_popup_position_in_work_area(self, win: QWidget) -> None:
+        """Keep popup frame inside the current work area without re-centering."""
+        screen = QGuiApplication.screenAt(win.frameGeometry().center()) or self._screen_at_cursor()
+        if screen is None:
+            return
+        avail = screen.availableGeometry()
+        fg = win.frameGeometry()
+        x = max(avail.left(), min(fg.x(), avail.right() - fg.width() + 1))
+        y = max(avail.top(), min(fg.y(), avail.bottom() - fg.height() + 1))
+        if x != fg.x() or y != fg.y():
+            win.move(x, y)
 
     def _center_on_work_area(self, win: QWidget):
         """Center after show() so frameGeometry includes decorations and layout is applied."""
