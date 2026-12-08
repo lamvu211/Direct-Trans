@@ -142,9 +142,9 @@ class TestConfigSecurityAndDurability(unittest.TestCase):
                 parsed = json.load(f)
             self.assertIsInstance(parsed.get("version_skip_until"), dict)
 
-    def test_frozen_config_path_uses_appdata_and_migrates_legacy(self):
+    def test_frozen_config_path_uses_localappdata_and_migrates_legacy(self):
         with tempfile.TemporaryDirectory() as td:
-            appdata_dir = os.path.join(td, "AppDataRoaming")
+            localappdata_dir = os.path.join(td, "AppDataLocal")
             exe_dir = os.path.join(td, "ProgramFiles", "DirectTrans")
             os.makedirs(exe_dir, exist_ok=True)
             legacy_cfg = os.path.join(exe_dir, "config.json")
@@ -154,14 +154,18 @@ class TestConfigSecurityAndDurability(unittest.TestCase):
             fake_exe = os.path.join(exe_dir, "DirectTrans.exe")
             with patch.object(sys, "frozen", True, create=True), patch.object(
                 sys, "executable", fake_exe
-            ), patch.dict(os.environ, {"APPDATA": appdata_dir}):
+            ), patch.dict(
+                os.environ,
+                {"LOCALAPPDATA": localappdata_dir, "APPDATA": os.path.join(td, "RoamingUnused")},
+            ):
                 cfg = Config()
 
-            expected_path = os.path.join(appdata_dir, "DirectTrans", "config.json")
+            expected_path = os.path.join(localappdata_dir, "DirectTrans", "config.json")
             self.assertEqual(cfg.config_path, expected_path)
             self.assertTrue(os.path.isfile(expected_path))
             self.assertEqual(cfg.data["ui_language"], "en")
             self.assertEqual(cfg.data["translation_provider"], "groq")
+            self.assertEqual(cfg.data["config_version"], 1)
 
     def test_set_auto_start_uses_winreg_context_manager(self):
         with tempfile.TemporaryDirectory() as td:

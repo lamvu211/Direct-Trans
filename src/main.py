@@ -824,9 +824,10 @@ class DirectTransApp:
             ) as key:
                 current_val, _ = winreg.QueryValueEx(key, "DirectTrans")
 
+            from autostart_util import resolve_autostart_target
             from constants import WINDOWS_AUTOSTART_ARG
 
-            expected_exe = sys.executable
+            expected_exe = resolve_autostart_target(sys.executable)
             registered_path, remainder = self._parse_autostart_command(current_val)
             needs_flag = WINDOWS_AUTOSTART_ARG not in remainder.split()
             path_mismatch = (

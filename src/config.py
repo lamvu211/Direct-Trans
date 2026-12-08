@@ -30,9 +30,193 @@ from constants import (
     PROVIDERS_NEED_API_KEY,
 )
 
+CONFIG_VERSION_V3 = 1
+
+
+def local_config_dir() -> str:
+    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    return os.path.join(base, "DirectTrans")
+
+
+def local_config_path() -> str:
+    return os.path.join(local_config_dir(), "config.json")
+
+
+def roaming_config_path() -> str:
+    appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
+    return os.path.join(appdata, "DirectTrans", "config.json")
+
+
+def _legacy_beside_exe_config_path() -> str | None:
+    if getattr(sys, "frozen", False):
+        legacy = os.path.join(os.path.dirname(sys.executable), "config.json")
+        if os.path.isfile(legacy):
+            return legacy
+    return None
+
+
+def _timestamp_suffix() -> str:
+    return datetime.now().strftime("%Y%m%d_%H%M%S")
+
+
+def _unique_backup_path(base_path: str, suffix: str) -> str:
+    candidate = f"{base_path}.{suffix}"
+    counter = 1
+    while os.path.exists(candidate):
+        candidate = f"{base_path}.{suffix}_{counter}"
+        counter += 1
+    return candidate
+
+
+def _read_config_json(path: str) -> tuple[dict | None, Exception | None]:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return None, ValueError(f"Expected JSON object, got {type(data).__name__}")
+        return data, None
+    except (json.JSONDecodeError, ValueError, OSError, IOError) as exc:
+        return None, exc
+
+
+def _write_json_atomic(path: str, payload: dict) -> None:
+    parent_dir = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent_dir, exist_ok=True)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=parent_dir,
+            prefix=".json.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_f:
+            tmp_path = tmp_f.name
+            json.dump(payload, tmp_f, indent=2, ensure_ascii=False)
+            tmp_f.flush()
+            os.fsync(tmp_f.fileno())
+        os.replace(tmp_path, path)
+    except Exception:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        raise
+
+
+def _backup_file(path: str, tag: str) -> str | None:
+    if not os.path.isfile(path):
+        return None
+    backup_path = _unique_backup_path(path, tag)
+    try:
+        shutil.copy2(path, backup_path)
+        return backup_path
+    except OSError as e:
+        logging.warning("Failed to back up %s to %s: %s", path, backup_path, e)
+        return None
+
+
+def _record_migration_meta(local_dir: str, *, source_kind: str, source_path: str) -> None:
+    meta_path = os.path.join(local_dir, "migration.json")
+    payload = {
+        "event": "config_migrated_to_local",
+        "timestamp": datetime.now().isoformat(timespec="seconds"),
+        "source_kind": source_kind,
+        "source_path": source_path,
+        "dest_path": local_config_path(),
+        "source_preserved": True,
+        "config_version": CONFIG_VERSION_V3,
+    }
+    _write_json_atomic(meta_path, payload)
+
+
+def _record_recovery_meta(local_dir: str, *, backup_path: str | None, reason: str) -> None:
+    meta_path = os.path.join(local_dir, "recovery.json")
+    payload = {
+        "event": "corrupt_local_config",
+        "timestamp": datetime.now().isoformat(timespec="seconds"),
+        "backup_path": backup_path,
+        "reason": reason,
+        "action": "attempt_source_migration_or_defaults",
+    }
+    _write_json_atomic(meta_path, payload)
+
+
+def _copy_migrate_source_to_local(source_path: str, *, source_kind: str) -> None:
+    """Copy v2/unversioned config to LocalAppData; preserve source file and DPAPI blobs."""
+    local_path = local_config_path()
+    local_dir = local_config_dir()
+    os.makedirs(local_dir, exist_ok=True)
+    ts = _timestamp_suffix()
+
+    if os.path.isfile(local_path):
+        _backup_file(local_path, f"pre-v3-{ts}.bak")
+
+    shutil.copy2(source_path, local_path)
+
+    data, err = _read_config_json(local_path)
+    if err is not None or data is None:
+        raise OSError(f"Copied config is unreadable after migration from {source_path}: {err}")
+
+    _backup_file(local_path, f"pre-v3-schema1-{ts}.bak")
+    data["config_version"] = CONFIG_VERSION_V3
+    _write_json_atomic(local_path, data)
+    _record_migration_meta(local_dir, source_kind=source_kind, source_path=source_path)
+    logging.info(
+        "Migrated config from %s (%s) to %s (config_version=%s); source preserved.",
+        source_path,
+        source_kind,
+        local_path,
+        CONFIG_VERSION_V3,
+    )
+
+
+def run_config_migration_hook() -> str:
+    """
+    Idempotent v3 config migration (installer / first-launch hook).
+    Priority: valid Local -> Roaming copy -> beside-EXE copy -> defaults on load.
+    """
+    local_path = local_config_path()
+    local_dir = local_config_dir()
+    os.makedirs(local_dir, exist_ok=True)
+
+    local_data, local_err = _read_config_json(local_path) if os.path.isfile(local_path) else (None, None)
+    if local_data is not None:
+        return local_path
+
+    if local_err is not None:
+        backup = _backup_file(local_path, f"corrupt-{_timestamp_suffix()}.bak")
+        _record_recovery_meta(local_dir, backup_path=backup, reason=str(local_err))
+        logging.warning(
+            "Local config corrupt at %s (%s); backed up before migration attempt.",
+            local_path,
+            local_err,
+        )
+
+    sources: list[tuple[str, str]] = []
+    roaming = roaming_config_path()
+    if os.path.isfile(roaming):
+        sources.append((roaming, "roaming"))
+    beside = _legacy_beside_exe_config_path()
+    if beside:
+        sources.append((beside, "beside_exe"))
+
+    for source_path, kind in sources:
+        _, src_err = _read_config_json(source_path)
+        if src_err is not None:
+            logging.warning("Skipping corrupt migration source %s: %s", source_path, src_err)
+            continue
+        _copy_migrate_source_to_local(source_path, source_kind=kind)
+        return local_path
+
+    return local_path
+
 
 class Config:
     DEFAULT_CONFIG = {
+        "config_version": CONFIG_VERSION_V3,
         "translation_provider": DEFAULT_PROVIDER,
         "api_keys": {
             PROVIDER_GEMINI: "",
@@ -124,19 +308,7 @@ class Config:
             self.save()
 
     def _resolve_config_path(self) -> str:
-        appdata = os.environ.get('APPDATA') or os.path.expanduser('~')
-        base = os.path.join(appdata, 'DirectTrans')
-        os.makedirs(base, exist_ok=True)
-        target_path = os.path.join(base, 'config.json')
-        if getattr(sys, 'frozen', False) and not os.path.exists(target_path):
-            legacy_path = os.path.join(os.path.dirname(sys.executable), 'config.json')
-            if os.path.isfile(legacy_path):
-                try:
-                    shutil.copy2(legacy_path, target_path)
-                    logging.info("Migrated legacy config.json from %s to %s", legacy_path, target_path)
-                except OSError as e:
-                    logging.warning("Failed to migrate legacy config.json from %s: %s", legacy_path, e)
-        return target_path
+        return run_config_migration_hook()
 
     def _backup_corrupt_config(self, exc: Exception) -> str | None:
         """Back up a corrupt config.json before resetting to defaults."""
@@ -188,10 +360,30 @@ class Config:
             # Merge with defaults to fill in any missing keys
             merged = copy.deepcopy(self.DEFAULT_CONFIG)
             self._deep_merge(merged, data)
+            if "config_version" not in data:
+                merged["config_version"] = 0
             if not isinstance(merged.get("version_skip_until"), dict):
                 merged["version_skip_until"] = {}
             merged["hotkeys"] = self._sanitize_hotkeys_list(merged.get("hotkeys"))
+            merged = self._ensure_config_version(merged)
             return merged
+
+    def _ensure_config_version(self, data: dict) -> dict:
+        version = data.get("config_version", 0)
+        try:
+            version = int(version)
+        except (TypeError, ValueError):
+            version = 0
+        if version >= CONFIG_VERSION_V3:
+            data["config_version"] = CONFIG_VERSION_V3
+            return data
+        ts = _timestamp_suffix()
+        if os.path.isfile(self.config_path):
+            _backup_file(self.config_path, f"pre-v3-{ts}.bak")
+        data["config_version"] = CONFIG_VERSION_V3
+        self._write(data)
+        logging.info("Bumped config_version to %s at %s", CONFIG_VERSION_V3, self.config_path)
+        return data
 
     @staticmethod
     def _sanitize_hotkeys_list(raw_hotkeys) -> list:
@@ -513,7 +705,10 @@ class Config:
             ) as key:
                 if enabled:
                     if getattr(sys, 'frozen', False):
-                        exe_path = f'"{sys.executable}" {WINDOWS_AUTOSTART_ARG}'
+                        from autostart_util import resolve_autostart_target
+
+                        target_exe = resolve_autostart_target(sys.executable)
+                        exe_path = f'"{target_exe}" {WINDOWS_AUTOSTART_ARG}'
                     else:
                         main_path = os.path.abspath(os.path.join(
                             os.path.dirname(__file__), 'main.py'

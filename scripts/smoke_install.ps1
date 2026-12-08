@@ -1,0 +1,407 @@
+$ErrorActionPreference = "Stop"
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location $RepoRoot
+
+$Version = (& python (Join-Path $PSScriptRoot "print_app_version.py")).Trim()
+$DistDir = Join-Path $RepoRoot "dist"
+$SetupExe = Join-Path $DistDir "DirectTrans-Setup_v$Version.exe"
+$ManifestPath = Join-Path $DistDir "release-manifest.json"
+if (-not (Test-Path -LiteralPath $SetupExe)) { throw "Missing $SetupExe" }
+if (-not (Test-Path -LiteralPath $ManifestPath)) { throw "Missing $ManifestPath" }
+$Manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
+
+$SmokeRoot = Join-Path $env:TEMP ("dt-app-install-smoke-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+$InstallDir = Join-Path $SmokeRoot "Programs\DirectTrans"
+$LocalAppData = Join-Path $SmokeRoot "Local"
+$RoamingAppData = Join-Path $SmokeRoot "Roaming"
+$StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\DirectTrans"
+$RunKeyPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+$RunValueName = "DirectTrans"
+
+New-Item -ItemType Directory -Path $LocalAppData, $RoamingAppData -Force | Out-Null
+
+# Snapshot existing HKCU Run value and Start Menu state
+$HadRunBefore = $false
+$OldRunValue = $null
+if (Test-Path -LiteralPath $RunKeyPath) {
+    $props = Get-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName -ErrorAction SilentlyContinue
+    if ($null -ne $props -and $null -ne $props.$RunValueName) {
+        $HadRunBefore = $true
+        $OldRunValue = $props.$RunValueName
+    }
+}
+$HadStartMenuBefore = Test-Path -LiteralPath $StartMenuDir
+
+$OrigLocal = $env:LOCALAPPDATA
+$OrigRoaming = $env:APPDATA
+$env:LOCALAPPDATA = $LocalAppData
+$env:APPDATA = $RoamingAppData
+
+function Assert-True([bool]$Cond, [string]$Msg) {
+    if (-not $Cond) { throw "ASSERTION FAILED: $Msg" }
+}
+
+function Stop-SmokeDirectTrans([string]$RootDir) {
+    $prefix = ($RootDir.TrimEnd("\") + "\").ToLowerInvariant()
+    $procs = Get-CimInstance Win32_Process -Filter "Name LIKE 'DirectTrans%'" -ErrorAction SilentlyContinue
+    foreach ($pr in $procs) {
+        if ($pr.ExecutablePath -and $pr.ExecutablePath.ToLowerInvariant().StartsWith($prefix)) {
+            Stop-Process -Id $pr.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+function Invoke-InnoWait([string]$ExePath, [string[]]$ArgList) {
+    $p = Start-Process -FilePath $ExePath -ArgumentList $ArgList -PassThru
+    $ok = $p.WaitForExit(120000)
+    if (-not $ok) {
+        Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+        throw "Process timed out: $ExePath $($ArgList -join ' ')"
+    }
+    return $p.ExitCode
+}
+
+function Invoke-UninstallWait([string]$UninsExePath, [string[]]$ArgList, [string]$LogFilePath) {
+    if (Test-Path -LiteralPath $LogFilePath) { Remove-Item -LiteralPath $LogFilePath -Force }
+    $rc = Invoke-InnoWait $UninsExePath $ArgList
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline) {
+        if ((Test-Path -LiteralPath $LogFilePath) -and -not (Test-Path -LiteralPath $UninsExePath)) {
+            Start-Sleep -Milliseconds 300
+            break
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    return $rc
+}
+
+$Results = [System.Collections.Generic.List[string]]::new()
+
+try {
+    # 1. Seed v2 Roaming config with auto_start=false to verify migration hook & AC-I16
+    $RoamingCfgDir = Join-Path $RoamingAppData "DirectTrans"
+    New-Item -ItemType Directory -Path $RoamingCfgDir -Force | Out-Null
+    $RoamingCfgPath = Join-Path $RoamingCfgDir "config.json"
+    $RoamingJson = '{"translation_provider":"groq","auto_start":false,"api_keys":{"groq":"dpapi:deadbeef"},"hotkeys":[]}'
+    [System.IO.File]::WriteAllText($RoamingCfgPath, $RoamingJson, [System.Text.UTF8Encoding]::new($false))
+
+    if ($HadRunBefore) {
+        Remove-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName -ErrorAction SilentlyContinue
+    }
+
+    # Install #1 (clean per-user install)
+    $Log1 = Join-Path $SmokeRoot "install1.log"
+    $rc1 = Invoke-InnoWait $SetupExe @(
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+        "/DIR=$InstallDir", "/LOGFILE=$Log1"
+    )
+    Assert-True ($rc1 -eq 0) "Install #1 exited with $rc1"
+
+    $RootLauncher = Join-Path $InstallDir "dtlauncher.exe"
+    $CurrentPath = Join-Path $InstallDir "current.json"
+    $UninsExe = Join-Path $InstallDir "unins000.exe"
+    Assert-True (Test-Path -LiteralPath $RootLauncher) "Missing root dtlauncher.exe"
+    Assert-True (Test-Path -LiteralPath $CurrentPath) "Missing current.json"
+    Assert-True (Test-Path -LiteralPath $UninsExe) "Missing unins000.exe"
+
+    $Gens1 = @(Get-ChildItem -LiteralPath (Join-Path $InstallDir "generations") -Directory)
+    Assert-True ($Gens1.Count -eq 1) "Expected 1 generation after clean install, got $($Gens1.Count)"
+    $Gen1Name = $Gens1[0].Name
+    $Gen1Dir = $Gens1[0].FullName
+    Assert-True ($Gen1Name.StartsWith("$Version-")) "Generation name $Gen1Name should start with $Version-"
+    Assert-True (Test-Path -LiteralPath (Join-Path $Gen1Dir "DirectTrans.exe")) "Missing gen1 DirectTrans.exe"
+    Assert-True (Test-Path -LiteralPath (Join-Path $Gen1Dir "dtlauncher.exe")) "Missing gen1 dtlauncher.exe"
+    Assert-True (Test-Path -LiteralPath (Join-Path $Gen1Dir "manifest.json")) "Missing gen1 manifest.json"
+
+    $Cur1 = Get-Content -LiteralPath $CurrentPath -Raw | ConvertFrom-Json
+    Assert-True ($Cur1.generation -eq $Gen1Name) "current.json generation mismatch"
+    Assert-True ($Cur1.app_sha256 -eq $Manifest.files.app.sha256) "current.json app_sha256 mismatch"
+    Assert-True ($Cur1.launcher_sha256 -eq $Manifest.files.launcher.sha256) "current.json launcher_sha256 mismatch"
+
+    # Verify config migration hook ran during install and preserved Roaming source + DPAPI key
+    $LocalCfgPath = Join-Path $LocalAppData "DirectTrans\config.json"
+    Assert-True (Test-Path -LiteralPath $LocalCfgPath) "Local config.json not migrated during install"
+    $LocalCfg = Get-Content -LiteralPath $LocalCfgPath -Raw | ConvertFrom-Json
+    Assert-True ($LocalCfg.config_version -eq 1) "config_version should be 1"
+    Assert-True ($LocalCfg.translation_provider -eq "groq") "Migrated provider mismatch"
+    Assert-True ($LocalCfg.api_keys.groq -eq "dpapi:deadbeef") "DPAPI blob not preserved"
+    Assert-True (Test-Path -LiteralPath (Join-Path $LocalAppData "DirectTrans\migration.json")) "migration.json missing"
+    Assert-True (Test-Path -LiteralPath $RoamingCfgPath) "Roaming source was not preserved"
+
+    # Verify HKCU Run NOT created when auto_start=false
+    $RunAfter1 = Get-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName -ErrorAction SilentlyContinue
+    Assert-True ($null -eq $RunAfter1) "HKCU Run must NOT be created when auto_start=false"
+    Assert-True (Test-Path -LiteralPath (Join-Path $StartMenuDir "DirectTrans.lnk")) "Start Menu shortcut missing"
+    $Results.Add("[PASS] Install #1 + migration hook + immutable gen1=$Gen1Name + HKCU Run omitted (auto_start=false)")
+
+    # 2. Launcher smoke: gate pass + spawn child + exit-after-spawn + mutexes free + gate blocks
+    # Use a safe standalone Windows binary (timeout/waitfor) as generation DirectTrans.exe in a parallel smoke root
+    # so we test the real dtlauncher.exe CreateProcessW + SHA256 + containment without colliding with user's live DirectTrans PID.
+    $SpawnTestDir = Join-Path $SmokeRoot "spawn_test"
+    $SpawnGen = "$Version-spawn01"
+    $SpawnGenDir = Join-Path $SpawnTestDir "generations\$SpawnGen"
+    New-Item -ItemType Directory -Path $SpawnGenDir -Force | Out-Null
+    Copy-Item -LiteralPath $RootLauncher -Destination (Join-Path $SpawnTestDir "dtlauncher.exe") -Force
+    Copy-Item -LiteralPath $RootLauncher -Destination (Join-Path $SpawnGenDir "dtlauncher.exe") -Force
+    $WaitforSrc = Join-Path $env:SystemRoot "System32\waitfor.exe"
+    $SpawnFakeApp = Join-Path $SpawnGenDir "DirectTrans.exe"
+    Copy-Item -LiteralPath $WaitforSrc -Destination $SpawnFakeApp -Force
+    $FakeAppSha = (Get-FileHash -LiteralPath $SpawnFakeApp -Algorithm SHA256).Hash.ToLowerInvariant()
+    $FakeLauncherSha = $Manifest.files.launcher.sha256
+    $SpawnManifest = (@{
+        schema = 1; generation = $SpawnGen; version = $Version;
+        app_protocol = 1; launcher_protocol = 1; config_schema = 1;
+        app_sha256 = $FakeAppSha; launcher_sha256 = $FakeLauncherSha
+    } | ConvertTo-Json -Compress)
+    [System.IO.File]::WriteAllText((Join-Path $SpawnGenDir "manifest.json"), $SpawnManifest, [System.Text.UTF8Encoding]::new($false))
+    $SpawnCurrent = (@{
+        schema = 1; generation = $SpawnGen; previous_generation = ""; version = $Version; nonce = "smoke";
+        app_sha256 = $FakeAppSha; launcher_sha256 = $FakeLauncherSha;
+        app_protocol = 1; launcher_protocol = 1; config_schema = 1
+    } | ConvertTo-Json -Compress)
+    [System.IO.File]::WriteAllText((Join-Path $SpawnTestDir "current.json"), $SpawnCurrent, [System.Text.UTF8Encoding]::new($false))
+
+    # 2a: Gate blocks when MutationMutex (M) is held
+    $holdM = [System.Threading.Mutex]::new($true, "Local\DirectTransMutationMutex")
+    try {
+        # Note: Mutex ownership is per-thread, so another process (dtlauncher.exe) must contend and fail
+        $lpBusy = Start-Process -FilePath (Join-Path $SpawnTestDir "dtlauncher.exe") -ArgumentList @("--install-root", $SpawnTestDir, "--no-ui") -PassThru
+        $null = $lpBusy.WaitForExit(15000)
+        Assert-True ($lpBusy.ExitCode -eq 10) "Expected exit 10 when M busy, got $($lpBusy.ExitCode)"
+    } finally {
+        $holdM.ReleaseMutex()
+        $holdM.Dispose()
+    }
+
+    # 2b: Gate pass + non-blocking spawn + exit-after-spawn (<5s) + child alive + A/M free
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $lp = Start-Process -FilePath (Join-Path $SpawnTestDir "dtlauncher.exe") -ArgumentList @("--install-root", $SpawnTestDir, "--no-ui", "/T", "5", "DTSmokeSignal") -PassThru
+    $lexited = $lp.WaitForExit(15000)
+    $sw.Stop()
+    Assert-True $lexited "dtlauncher.exe did not exit promptly"
+    Assert-True ($lp.ExitCode -eq 0) "dtlauncher.exe exited with $($lp.ExitCode)"
+    Assert-True ($sw.ElapsedMilliseconds -lt 5000) "dtlauncher.exe took $($sw.ElapsedMilliseconds)ms (>5000ms)"
+
+    # Verify child process is alive after dtlauncher.exe exited
+    $spawnPrefix = ($SpawnTestDir.TrimEnd("\") + "\").ToLowerInvariant()
+    $childProcs = @(Get-CimInstance Win32_Process -Filter "Name = 'DirectTrans.exe'" -ErrorAction SilentlyContinue | Where-Object {
+        $_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant().StartsWith($spawnPrefix)
+    })
+    Assert-True ($childProcs.Count -ge 1) "Spawned child DirectTrans.exe was not alive after dtlauncher.exe exited"
+    foreach ($cp in $childProcs) { Stop-Process -Id $cp.ProcessId -Force -ErrorAction SilentlyContinue }
+
+    # Verify mutexes A & M are free immediately after dtlauncher.exe exits
+    $mA = [System.Threading.Mutex]::new($false, "Local\DirectTransApplyMutex")
+    $gotA = $mA.WaitOne(100)
+    if ($gotA) { $mA.ReleaseMutex() }
+    $mA.Dispose()
+    Assert-True $gotA "ApplyMutex still held after launcher exit"
+
+    $mM = [System.Threading.Mutex]::new($false, "Local\DirectTransMutationMutex")
+    $gotM = $mM.WaitOne(100)
+    if ($gotM) { $mM.ReleaseMutex() }
+    $mM.Dispose()
+    Assert-True $gotM "MutationMutex still held after launcher exit"
+
+    $LaunchesDir = Join-Path $LocalAppData "DirectTrans\updates\launches"
+    $LaunchFiles = @(Get-ChildItem -LiteralPath $LaunchesDir -Filter "launch.json" -Recurse)
+    Assert-True ($LaunchFiles.Count -ge 1) "launch.json was not written"
+    $LaunchObj = Get-Content -LiteralPath $LaunchFiles[0].FullName -Raw | ConvertFrom-Json
+    Assert-True ($LaunchObj.generation -eq $SpawnGen) "launch.json generation mismatch"
+    $Results.Add("[PASS] dtlauncher.exe gate (busy M blocked + verified allow) + exit-after-spawn ($($sw.ElapsedMilliseconds)ms) + child alive + A/M free")
+
+    # 3. Reinstall with healthy.json + auto_start=true -> immutable gen2, previous_generation=gen1, HKCU Run set
+    $HealthyDir = Join-Path $LaunchesDir "healthy-gen1"
+    New-Item -ItemType Directory -Path $HealthyDir -Force | Out-Null
+    $HealthyPath = Join-Path $HealthyDir "healthy.json"
+    $HealthyJson = (@{ schema = 1; generation = $Gen1Name; version = $Version; app_sha256 = $Manifest.files.app.sha256 } | ConvertTo-Json -Compress)
+    [System.IO.File]::WriteAllText($HealthyPath, $HealthyJson, [System.Text.UTF8Encoding]::new($false))
+
+    $LocalCfg.auto_start = $true
+    [System.IO.File]::WriteAllText($LocalCfgPath, ($LocalCfg | ConvertTo-Json -Depth 5), [System.Text.UTF8Encoding]::new($false))
+
+    $Log2 = Join-Path $SmokeRoot "install2.log"
+    $rc2 = Invoke-InnoWait $SetupExe @(
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+        "/DIR=$InstallDir", "/LOGFILE=$Log2"
+    )
+    Assert-True ($rc2 -eq 0) "Install #2 exited with $rc2"
+
+    $Gens2 = @(Get-ChildItem -LiteralPath (Join-Path $InstallDir "generations") -Directory)
+    Assert-True ($Gens2.Count -eq 2) "Expected 2 immutable generations after reinstall, got $($Gens2.Count)"
+    $Cur2 = Get-Content -LiteralPath $CurrentPath -Raw | ConvertFrom-Json
+    $Gen2Name = $Cur2.generation
+    Assert-True ($Gen2Name -ne $Gen1Name) "Reinstall must create a new generation"
+    Assert-True ($Cur2.previous_generation -eq $Gen1Name) "previous_generation should be promoted to $Gen1Name (got $($Cur2.previous_generation))"
+    Assert-True (Test-Path -LiteralPath (Join-Path $Gen1Dir "DirectTrans.exe")) "Gen1 must remain intact"
+
+    $RunAfter2 = (Get-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName).$RunValueName
+    $ExpectedRun = "`"$RootLauncher`" --windows-autostart"
+    Assert-True ($RunAfter2 -eq $ExpectedRun) "HKCU Run expected '$ExpectedRun', got '$RunAfter2'"
+    $Results.Add("[PASS] Reinstall immutable gen2=$Gen2Name (prev=$Gen1Name) + HKCU Run set ($ExpectedRun)")
+
+    # 4. /SILENTUPDATE=1 epoch fence (superseded) & launcher_locked & valid commit
+    $UpdatesDir = Join-Path $LocalAppData "DirectTrans\updates"
+    $CoordFt = (Get-Process -Id $PID).StartTime.ToFileTimeUtc()
+    $CoordHi = [uint32]([uint64]$CoordFt -shr 32)
+    $CoordLo = [uint32]([uint64]$CoordFt -band [uint64]0xFFFFFFFFUL)
+    $CoordStart = "${CoordHi}:${CoordLo}"
+
+    # 4a: superseded attempt (epoch 9 vs active 10)
+    $ActivePath = Join-Path $UpdatesDir "active.json"
+    [System.IO.File]::WriteAllText($ActivePath, '{"schema":1,"epoch":10,"nonce":"n-new","target_version":"2.0.19","status":"active"}', [System.Text.UTF8Encoding]::new($false))
+    $AttemptOld = Join-Path $UpdatesDir "attempts\n-old"
+    New-Item -ItemType Directory -Path $AttemptOld -Force | Out-Null
+    $IntentOld = Join-Path $AttemptOld "intent.json"
+    $ResultOld = Join-Path $AttemptOld "result.json"
+    [System.IO.File]::WriteAllText($IntentOld, '{"schema":1,"nonce":"n-old","epoch":9,"protocols":{"app":1,"launcher":1,"config_schema":1}}', [System.Text.UTF8Encoding]::new($false))
+
+    $rcSup = Invoke-InnoWait $SetupExe @(
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$InstallDir",
+        "/SILENTUPDATE=1", "/ATTEMPTNONCE=n-old", "/ATTEMPTEPOCH=9",
+        "/INTENTPATH=$IntentOld", "/RESULTPATH=$ResultOld", "/RESULTSCHEMA=1",
+        "/EXPECTEDEXESHA256=$($Manifest.files.app.sha256)",
+        "/EXPECTEDLAUNCHERSHA256=$($Manifest.files.launcher.sha256)",
+        "/EXPECTEDAPPPROTOCOL=1", "/EXPECTEDLAUNCHERPROTOCOL=1", "/EXPECTEDCONFIGSCHEMA=1",
+        "/COORDINATORPID=$PID", "/COORDINATORSTART=$CoordStart"
+    )
+    Assert-True ($rcSup -ne 0) "Superseded /SILENTUPDATE=1 must abort non-zero"
+    $ResOldObj = Get-Content -LiteralPath $ResultOld -Raw | ConvertFrom-Json
+    Assert-True ($ResOldObj.phase -eq "aborted" -and $ResOldObj.error -eq "superseded") "Expected aborted/superseded, got $($ResOldObj.phase)/$($ResOldObj.error)"
+    $CurAfterSup = Get-Content -LiteralPath $CurrentPath -Raw | ConvertFrom-Json
+    Assert-True ($CurAfterSup.generation -eq $Gen2Name) "current.json changed during superseded abort"
+
+    $HostAppLive = $false
+    try {
+        $tmpAppM = [System.Threading.Mutex]::OpenExisting("DirectTrans_SingleInstance_Mutex")
+        $tmpAppM.Dispose()
+        $HostAppLive = $true
+    } catch { }
+
+    if ($HostAppLive) {
+        # 4b (host live): verifies app_still_running gate leaves current.json untouched
+        [System.IO.File]::WriteAllText($ActivePath, '{"schema":1,"epoch":11,"nonce":"n-run","target_version":"2.0.19","status":"active"}', [System.Text.UTF8Encoding]::new($false))
+        $AttemptRun = Join-Path $UpdatesDir "attempts\n-run"
+        New-Item -ItemType Directory -Path $AttemptRun -Force | Out-Null
+        $IntentRun = Join-Path $AttemptRun "intent.json"
+        $ResultRun = Join-Path $AttemptRun "result.json"
+        [System.IO.File]::WriteAllText($IntentRun, '{"schema":1,"nonce":"n-run","epoch":11,"protocols":{"app":1,"launcher":1,"config_schema":1}}', [System.Text.UTF8Encoding]::new($false))
+        $rcRun = Invoke-InnoWait $SetupExe @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$InstallDir",
+            "/SILENTUPDATE=1", "/ATTEMPTNONCE=n-run", "/ATTEMPTEPOCH=11",
+            "/INTENTPATH=$IntentRun", "/RESULTPATH=$ResultRun", "/RESULTSCHEMA=1",
+            "/EXPECTEDEXESHA256=$($Manifest.files.app.sha256)",
+            "/EXPECTEDLAUNCHERSHA256=$($Manifest.files.launcher.sha256)",
+            "/EXPECTEDAPPPROTOCOL=1", "/EXPECTEDLAUNCHERPROTOCOL=1", "/EXPECTEDCONFIGSCHEMA=1",
+            "/COORDINATORPID=$PID", "/COORDINATORSTART=$CoordStart"
+        )
+        Assert-True ($rcRun -ne 0) "Expected app_still_running abort while host DirectTrans is running"
+        $ResRunObj = Get-Content -LiteralPath $ResultRun -Raw | ConvertFrom-Json
+        Assert-True ($ResRunObj.phase -eq "failed" -and $ResRunObj.error -eq "app_still_running") "Expected failed/app_still_running, got $($ResRunObj.phase)/$($ResRunObj.error)"
+        $CurAfterRun = Get-Content -LiteralPath $CurrentPath -Raw | ConvertFrom-Json
+        Assert-True ($CurAfterRun.generation -eq $Gen2Name) "current.json changed on app_still_running"
+        $Results.Add("[PASS] /SILENTUPDATE=1 epoch fence (superseded) + app_still_running (host DirectTrans_SingleInstance_Mutex active)")
+    } else {
+        # 4b: launcher_locked
+        [System.IO.File]::WriteAllText($ActivePath, '{"schema":1,"epoch":11,"nonce":"n-lock","target_version":"2.0.19","status":"active"}', [System.Text.UTF8Encoding]::new($false))
+        $AttemptLock = Join-Path $UpdatesDir "attempts\n-lock"
+        New-Item -ItemType Directory -Path $AttemptLock -Force | Out-Null
+        $IntentLock = Join-Path $AttemptLock "intent.json"
+        $ResultLock = Join-Path $AttemptLock "result.json"
+        [System.IO.File]::WriteAllText($IntentLock, '{"schema":1,"nonce":"n-lock","epoch":11,"protocols":{"app":1,"launcher":1,"config_schema":1}}', [System.Text.UTF8Encoding]::new($false))
+
+        $fs = [System.IO.File]::Open($RootLauncher, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        try {
+            $rcLock = Invoke-InnoWait $SetupExe @(
+                "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$InstallDir",
+                "/SILENTUPDATE=1", "/ATTEMPTNONCE=n-lock", "/ATTEMPTEPOCH=11",
+                "/INTENTPATH=$IntentLock", "/RESULTPATH=$ResultLock", "/RESULTSCHEMA=1",
+                "/EXPECTEDEXESHA256=$($Manifest.files.app.sha256)",
+                "/EXPECTEDLAUNCHERSHA256=$($Manifest.files.launcher.sha256)",
+                "/EXPECTEDAPPPROTOCOL=1", "/EXPECTEDLAUNCHERPROTOCOL=1", "/EXPECTEDCONFIGSCHEMA=1",
+                "/COORDINATORPID=$PID", "/COORDINATORSTART=$CoordStart"
+            )
+        } finally {
+            $fs.Dispose()
+        }
+        Assert-True ($rcLock -ne 0) "Locked launcher /SILENTUPDATE=1 must abort non-zero"
+        $ResLockObj = Get-Content -LiteralPath $ResultLock -Raw | ConvertFrom-Json
+        Assert-True ($ResLockObj.phase -eq "failed" -and $ResLockObj.error -eq "launcher_locked") "Expected failed/launcher_locked, got $($ResLockObj.phase)/$($ResLockObj.error)"
+        $CurAfterLock = Get-Content -LiteralPath $CurrentPath -Raw | ConvertFrom-Json
+        Assert-True ($CurAfterLock.generation -eq $Gen2Name) "current.json changed on launcher_locked"
+
+        # 4c: valid /SILENTUPDATE=1 commit
+        [System.IO.File]::WriteAllText($ActivePath, '{"schema":1,"epoch":12,"nonce":"n-ok","target_version":"2.0.19","status":"active"}', [System.Text.UTF8Encoding]::new($false))
+        $AttemptOk = Join-Path $UpdatesDir "attempts\n-ok"
+        New-Item -ItemType Directory -Path $AttemptOk -Force | Out-Null
+        $IntentOk = Join-Path $AttemptOk "intent.json"
+        $ResultOk = Join-Path $AttemptOk "result.json"
+        [System.IO.File]::WriteAllText($IntentOk, '{"schema":1,"nonce":"n-ok","epoch":12,"protocols":{"app":1,"launcher":1,"config_schema":1}}', [System.Text.UTF8Encoding]::new($false))
+        $rcOk = Invoke-InnoWait $SetupExe @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$InstallDir",
+            "/SILENTUPDATE=1", "/ATTEMPTNONCE=n-ok", "/ATTEMPTEPOCH=12",
+            "/INTENTPATH=$IntentOk", "/RESULTPATH=$ResultOk", "/RESULTSCHEMA=1",
+            "/EXPECTEDEXESHA256=$($Manifest.files.app.sha256)",
+            "/EXPECTEDLAUNCHERSHA256=$($Manifest.files.launcher.sha256)",
+            "/EXPECTEDAPPPROTOCOL=1", "/EXPECTEDLAUNCHERPROTOCOL=1", "/EXPECTEDCONFIGSCHEMA=1",
+            "/COORDINATORPID=$PID", "/COORDINATORSTART=$CoordStart"
+        )
+        Assert-True ($rcOk -eq 0) "Valid /SILENTUPDATE=1 exited with $rcOk"
+        $ResOkObj = Get-Content -LiteralPath $ResultOk -Raw | ConvertFrom-Json
+        Assert-True ($ResOkObj.phase -eq "done" -and $ResOkObj.current_json_written -eq $true) "Expected phase=done, got $($ResOkObj.phase)"
+        $Cur3 = Get-Content -LiteralPath $CurrentPath -Raw | ConvertFrom-Json
+        Assert-True ($Cur3.generation -eq $ResOkObj.generation) "current.json did not switch to $($ResOkObj.generation)"
+        $Results.Add("[PASS] /SILENTUPDATE=1 epoch fence (superseded) + launcher_locked + valid commit ($($Cur3.generation))")
+    }
+
+    # 4d: /ROLLBACK=1 manual rollback restores previous_generation (gen1)
+    $rcRb = Invoke-InnoWait $SetupExe @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$InstallDir", "/ROLLBACK=1")
+    Assert-True ($rcRb -eq 0) "Manual /ROLLBACK=1 exited with $rcRb"
+    $CurAfterRb = Get-Content -LiteralPath $CurrentPath -Raw | ConvertFrom-Json
+    Assert-True ($CurAfterRb.generation -eq $Gen1Name) "Rollback expected $Gen1Name, got $($CurAfterRb.generation)"
+    $Results.Add("[PASS] /ROLLBACK=1 restored current.json to previous_generation=$Gen1Name")
+
+    # 5. Uninstall default: keeps LocalAppData, deletes generations/current/dtlauncher + matching HKCU Run
+    $LogUn1 = Join-Path $SmokeRoot "uninst1.log"
+    $rcUn1 = Invoke-UninstallWait $UninsExe @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOGFILE=$LogUn1") $LogUn1
+    Assert-True ($rcUn1 -eq 0) "Uninstall #1 exited with $rcUn1"
+    Assert-True (-not (Test-Path -LiteralPath $RootLauncher)) "dtlauncher.exe not deleted on uninstall"
+    Assert-True (-not (Test-Path -LiteralPath $CurrentPath)) "current.json not deleted on uninstall"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $InstallDir "generations"))) "generations not deleted on uninstall"
+    $RunAfterUn1 = Get-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName -ErrorAction SilentlyContinue
+    Assert-True ($null -eq $RunAfterUn1) "Matching HKCU Run entry was not removed on uninstall"
+    Assert-True (Test-Path -LiteralPath $LocalCfgPath) "Default uninstall must preserve LocalAppData config.json"
+    $Results.Add("[PASS] Uninstall default: removed install files + matching HKCU Run, preserved %LOCALAPPDATA%\DirectTrans")
+
+    # 6. Reinstall -> set foreign HKCU Run -> Uninstall with /DELETEUSERDATA=1 keeps foreign Run & deletes data dir
+    $rc3 = Invoke-InnoWait $SetupExe @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$InstallDir")
+    Assert-True ($rc3 -eq 0) "Install #3 exited with $rc3"
+    $ForeignRun = '"C:\OtherInstall\dtlauncher.exe" --windows-autostart'
+    Set-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName -Value $ForeignRun
+    $LogUn2 = Join-Path $SmokeRoot "uninst2.log"
+    $rcUn2 = Invoke-UninstallWait $UninsExe @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DELETEUSERDATA=1", "/LOGFILE=$LogUn2") $LogUn2
+    Assert-True ($rcUn2 -eq 0) "Uninstall #2 exited with $rcUn2"
+    $RunAfterUn2 = (Get-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName).$RunValueName
+    Assert-True ($RunAfterUn2 -eq $ForeignRun) "Uninstall deleted foreign HKCU Run entry!"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $LocalAppData "DirectTrans"))) "/DELETEUSERDATA=1 did not delete %LOCALAPPDATA%\DirectTrans"
+    $Results.Add("[PASS] Uninstall /DELETEUSERDATA=1: kept foreign HKCU Run, deleted %LOCALAPPDATA%\DirectTrans")
+
+    foreach ($line in $Results) { Write-Host $line }
+    Write-Host "SMOKE_SUITE_PASS=6/6"
+}
+finally {
+    Stop-SmokeDirectTrans $InstallDir
+    $env:LOCALAPPDATA = $OrigLocal
+    $env:APPDATA = $OrigRoaming
+
+    if ($HadRunBefore) {
+        New-Item -Path $RunKeyPath -Force | Out-Null
+        Set-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName -Value $OldRunValue
+    } else {
+        Remove-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName -ErrorAction SilentlyContinue
+    }
+    if (-not $HadStartMenuBefore -and (Test-Path -LiteralPath $StartMenuDir)) {
+        Remove-Item -LiteralPath $StartMenuDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath $SmokeRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
