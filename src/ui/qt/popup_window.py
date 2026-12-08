@@ -530,7 +530,7 @@ class _ThemedPopupWidget(QWidget):
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
-            if self.owner.is_popup_focus_engaged():
+            if self.owner.is_popup_focus_engaged() and not self.owner.is_popup_lock_enabled():
                 self.owner.close()
             event.accept()
             return
@@ -596,6 +596,9 @@ class QtPopupWindow:
             "font_increase_tip": "Tăng cỡ chữ",
             "font_size_edit_tip": "Nhấp để gõ cỡ chữ (9–36)",
             "err_api_key_msg": "Vui lòng mở Settings để nhập API Key.",
+            "lock_btn": "Khóa",
+            "lock_tip_on": "Giữ popup đến khi bạn bấm đóng (✕)",
+            "lock_tip_off": "Tự ẩn khi click ngoài hoặc đổi cửa sổ",
         },
         "en": {
             "title_prefix": "Translate",
@@ -611,6 +614,9 @@ class QtPopupWindow:
             "font_increase_tip": "Increase font size",
             "font_size_edit_tip": "Click to type font size (9–36)",
             "err_api_key_msg": "Please open Settings to enter your API Key.",
+            "lock_btn": "Lock",
+            "lock_tip_on": "Keep popup open until you close it (✕)",
+            "lock_tip_off": "Auto-hide on outside click or app switch",
         },
         "ko": {
             "title_prefix": "번역",
@@ -697,6 +703,26 @@ class QtPopupWindow:
         self._outside_click_grace_until = 0.0
         self._in_size_move = False
         self._closing = False
+        self._lock_btn: QPushButton | None = None
+        self._generation_invalidator = None
+
+    def set_generation_invalidator(self, callback) -> None:
+        self._generation_invalidator = callback
+
+    def is_popup_lock_enabled(self) -> bool:
+        if not self.config:
+            return False
+        return self.config.get_popup_lock_enabled()
+
+    @classmethod
+    def find_lock_reuse_target(cls) -> "QtPopupWindow | None":
+        for popup in list(cls.open_popups):
+            if popup.has_reusable_window():
+                return popup
+        return None
+
+    def has_reusable_window(self) -> bool:
+        return _is_qt_valid(self.window)
 
     def _ui_lang(self) -> str:
         return self.config.data.get("ui_language", "vi") if self.config else "vi"
@@ -741,7 +767,7 @@ class QtPopupWindow:
         )
 
         for p in list(QtPopupWindow.open_popups):
-            p.close()
+            p.close(invalidate_async=False)
         QtPopupWindow.open_popups.clear()
 
         self.original_hwnd = resolved_hwnd
@@ -820,6 +846,17 @@ class QtPopupWindow:
             self.provider_combo.view().setTextElideMode(Qt.TextElideMode.ElideNone)
         fit_combo_to_contents(self.provider_combo, padding=28)
         header.addWidget(self.provider_combo, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addSpacing(6)
+
+        self._lock_btn = QPushButton()
+        self._lock_btn.setObjectName("lockBtn")
+        self._lock_btn.setCheckable(True)
+        self._lock_btn.setFixedHeight(24)
+        self._lock_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._lock_btn.toggled.connect(self._on_lock_toggled)
+        self._sync_lock_button()
+        header.addWidget(self._lock_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
         header.addStretch(1)
 
         # 1. ComboBox chọn Theme (nằm bên trái "Font color & size", độ cao 24px)
@@ -1215,6 +1252,68 @@ class QtPopupWindow:
         else:
             self._provider_notice.hide()
 
+    def _sync_lock_button(self) -> None:
+        if not self._lock_btn:
+            return
+        t = self._t()
+        enabled = self.is_popup_lock_enabled()
+        self._lock_btn.blockSignals(True)
+        self._lock_btn.setChecked(enabled)
+        self._lock_btn.setText(f"🔒 {t.get('lock_btn', 'Lock')}")
+        tip = t.get("lock_tip_on" if enabled else "lock_tip_off", "")
+        self._lock_btn.setToolTip(tip)
+        self._lock_btn.blockSignals(False)
+
+    def _on_lock_toggled(self, checked: bool) -> None:
+        if self.config:
+            self.config.set_popup_lock_enabled(checked)
+        self._sync_lock_button()
+        if not checked:
+            fg = _current_foreground_hwnd()
+            if fg and not self._should_keep_visible_for_foreground(fg):
+                self.dismiss()
+
+    def reuse_for_new_translation(
+        self,
+        *,
+        target_lang: str = "",
+        original_rtf: bytes = None,
+        target_lang_code: str = None,
+        original_hwnd: int = None,
+        original_text: str = None,
+        clipboard_hints: dict | None = None,
+        selection_state: dict | None = None,
+    ) -> None:
+        """Lock ON: update the same popup for a new hotkey translation."""
+        self.cancel_in_flight_work()
+        self._closing = False
+        self._error_message = None
+        self._popup_focus_engaged = False
+        self._outside_click_grace_until = time.monotonic() + _OUTSIDE_CLICK_GRACE_SEC
+        self.original_rtf = original_rtf
+        self.original_text = original_text
+        self.clipboard_hints = clipboard_hints
+        self.selection_state = selection_state
+        self.target_lang_code = target_lang_code
+        self.target_lang_name = target_lang or ""
+        resolved_hwnd, resolved_root, _from_popup = resolve_popup_show_targets(
+            original_hwnd, [self]
+        )
+        self.original_hwnd = resolved_hwnd
+        self._source_root_hwnd = resolved_root
+        ui_lang = self._ui_lang()
+        t = self._t()
+        target_lang_display = self._localized_target_name(ui_lang, target_lang, target_lang_code)
+        title = f"{t['title_prefix']} → {target_lang_display}" if target_lang_display else "DirectTrans"
+        if self.window:
+            self.window.setWindowTitle(title)
+        self.begin_retranslate()
+        if self.window and _is_qt_valid(self.window):
+            if not self.window.isVisible():
+                self.window.show()
+            self.window.raise_()
+            _start_foreground_watch()
+
     def cancel_in_flight_work(self) -> None:
         self._retranslate_token += 1
 
@@ -1423,12 +1522,21 @@ class QtPopupWindow:
 
                 run_on_main(restore_and_error)
                 return
-            run_on_main(self.close)
+
+            def finish_replace():
+                if self.is_popup_lock_enabled():
+                    self.restore_visible()
+                else:
+                    self.close()
+
+            run_on_main(finish_replace)
 
         threading.Thread(target=perform_paste, daemon=True).start()
 
     def dismiss(self) -> None:
         """Hide popup when user clicks away or switches apps; next hotkey creates a new popup."""
+        if self.is_popup_lock_enabled():
+            return
         self._stop_copy_reset_timer()
         if getattr(self, "_color_picker", None):
             picker = self._color_picker
@@ -1446,10 +1554,19 @@ class QtPopupWindow:
         if not _any_popup_visible():
             _stop_foreground_watch()
 
-    def close(self):
+    def close(self, *, invalidate_async: bool = True):
         if self._closing:
             return
         self._closing = True
+        self.cancel_in_flight_work()
+        if invalidate_async:
+            invalidator = self._generation_invalidator
+            self._generation_invalidator = None
+            if invalidator:
+                try:
+                    invalidator()
+                except Exception:
+                    logging.exception("Popup generation invalidator failed")
         try:
             if self in QtPopupWindow.open_popups:
                 QtPopupWindow.open_popups.remove(self)
@@ -1466,6 +1583,7 @@ class QtPopupWindow:
             self.copy_btn = None
             self.replace_btn = None
             self.provider_combo = None
+            self._lock_btn = None
             win = self.window
             self.window = None
             if _is_qt_valid(win):

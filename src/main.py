@@ -201,6 +201,62 @@ class DirectTransApp:
             except Exception:
                 logging.exception("Failed to sync provider to Settings")
 
+    def _wire_popup(self, popup) -> None:
+        popup.set_provider_change_callback(
+            lambda p, key: self._on_popup_provider_changed(p, key)
+        )
+        popup.set_clipboard_lock(self._clipboard_lock)
+        popup.set_generation_invalidator(self._next_generation)
+
+    def _create_popup_for_translation(
+        self,
+        popup_holder: dict,
+        *,
+        loading: bool = False,
+        target_lang: str = "",
+        original_rtf=None,
+        target_lang_code: str | None = None,
+        original_hwnd=None,
+        original_text: str | None = None,
+        clipboard_hints: dict | None = None,
+        selection_state: dict | None = None,
+        translated_text: str | None = None,
+        provider_key: str | None = None,
+    ) -> None:
+        from ui.qt.popup_window import QtPopupWindow
+
+        if loading and self.config.get_popup_lock_enabled():
+            existing = QtPopupWindow.find_lock_reuse_target()
+            if existing is not None:
+                self._wire_popup(existing)
+                existing.reuse_for_new_translation(
+                    target_lang=target_lang,
+                    original_rtf=original_rtf,
+                    target_lang_code=target_lang_code,
+                    original_hwnd=original_hwnd,
+                    original_text=original_text,
+                    clipboard_hints=clipboard_hints,
+                    selection_state=selection_state,
+                )
+                popup_holder["popup"] = existing
+                return
+
+        p = PopupWindow(self.config)
+        self._wire_popup(p)
+        p.show(
+            loading=loading,
+            translated_text=translated_text,
+            target_lang=target_lang,
+            original_rtf=original_rtf,
+            target_lang_code=target_lang_code,
+            original_hwnd=original_hwnd,
+            original_text=original_text,
+            provider_key=provider_key,
+            clipboard_hints=clipboard_hints,
+            selection_state=selection_state,
+        )
+        popup_holder["popup"] = p
+
     def _on_popup_provider_changed(self, popup, provider_key: str) -> None:
         """User changed provider in translation popup — sync config and optionally retranslate."""
         if not self.config or not popup:
@@ -453,6 +509,7 @@ class DirectTransApp:
 
         def show():
             p = PopupWindow(self.config)
+            self._wire_popup(p)
             p.show(
                 target_lang=target_lang_name,
                 target_lang_code=target_lang_code,
@@ -474,10 +531,7 @@ class DirectTransApp:
     ):
         def show():
             p = PopupWindow(self.config)
-            p.set_provider_change_callback(
-                lambda popup, key: self._on_popup_provider_changed(popup, key)
-            )
-            p.set_clipboard_lock(self._clipboard_lock)
+            self._wire_popup(p)
             p.show(
                 translated_text=translated,
                 target_lang=target_lang_name,
@@ -562,12 +616,8 @@ class DirectTransApp:
             def create_popup():
                 if not self._is_current_generation(generation):
                     return
-                p = PopupWindow(self.config)
-                p.set_provider_change_callback(
-                    lambda popup, key: self._on_popup_provider_changed(popup, key)
-                )
-                p.set_clipboard_lock(self._clipboard_lock)
-                p.show(
+                self._create_popup_for_translation(
+                    popup_holder,
                     loading=True,
                     target_lang=target_lang_name,
                     original_rtf=selected_rtf,
@@ -577,7 +627,6 @@ class DirectTransApp:
                     clipboard_hints=clipboard_hints,
                     selection_state=selection_state,
                 )
-                popup_holder["popup"] = p
 
             self._run_on_main(create_popup)
 
@@ -700,10 +749,7 @@ class DirectTransApp:
                         if not self._is_current_generation(generation):
                             return
                         p = PopupWindow(self.config)
-                        p.set_provider_change_callback(
-                            lambda popup, key: self._on_popup_provider_changed(popup, key)
-                        )
-                        p.set_clipboard_lock(self._clipboard_lock)
+                        self._wire_popup(p)
                         p.show(
                             translated_text=translated,
                             target_lang=target_lang_name,
