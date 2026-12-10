@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.1.0
+- **Providers**: Streamlined to 5 active providers (**Gemini**, **GroqCloud**, **Cohere**, **Deepseek (paid)**, **Google Free**); added **Cohere** Chat API v2 (`CohereV2ChatTranslator`, `parse_cohere_v2_chat`) and retired legacy provider IDs (`nvidia`, `openai`, `anthropic`, `openrouter`, `mistral`, `together`) with automatic migration fallback.
+- **Reasoning**: Disabled thinking/reasoning overhead by default where supported (`thinking: {"type": "disabled"}` for DeepSeek, `reasoning_effort: "none"` for Groq Qwen3 models).
+- **Popup Lock**: Improved **🔒 Lock** toggle visual state (lock/unlock icons, localized tooltips, checked QSS styling) and ensured successful **Replace** closes the popup even when Lock is enabled.
+- **UI**: Improved **Start with Windows** checkbox indicator contrast (`optionCheck`) across all dark and light themes.
+- **Build**: `APP_VERSION` **3.1.0**; primary installer **`DirectTrans-Setup_v3.1.0.exe`** (with `DirectTrans_v3.1.0.exe`, `dtlauncher_v3.1.0.exe`, `release-manifest.json`, and `SHA256SUMS.txt`).
+
 ## v3.0.0
 - **Installer (`DirectTrans-Setup_v3.0.0.exe`)**: Added per-user Inno Setup 6 installer (`installer/directtrans.iss`, `scripts/build_installer.ps1`) installing without UAC to `%LOCALAPPDATA%\Programs\DirectTrans` with `dtlauncher.exe`, versioned `generations\<gen>\DirectTrans.exe`, `current.json`, Start Menu shortcuts, HKCU `Run` autostart pointing to `dtlauncher.exe`, and clean uninstaller (preserving user data by default with optional deletion).
 - **Installer vs Portable**: Recommended user entry point is now **`dist/DirectTrans-Setup_v3.0.0.exe`** (with `dtlauncher.exe` background auto-update and rollback support); standalone `DirectTrans_v*.exe` builds are kept as portable/payload artifacts.

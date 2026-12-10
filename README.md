@@ -6,9 +6,9 @@ Windows background app (system tray): select text in any application, press a gl
 
 ## Install
 
-### Recommended: Windows Installer (`DirectTrans-Setup_v3.0.0.exe`)
+### Recommended: Windows Installer (`DirectTrans-Setup_v3.1.0.exe`)
 
-1. Run **`dist\DirectTrans-Setup_v3.0.0.exe`** (or download `DirectTrans-Setup_v<version>.exe` from [Releases](https://github.com/lamvu211/Direct-Trans/releases)). This is the **only executable you need to run** for normal installation.
+1. Run **`dist\DirectTrans-Setup_v3.1.0.exe`** (or download `DirectTrans-Setup_v<version>.exe` from [Releases](https://github.com/lamvu211/Direct-Trans/releases)). This is the **only executable you need to run** for normal installation.
 2. Per-user Inno Setup 6 installer (no admin/UAC required). Installs into `%LOCALAPPDATA%\Programs\DirectTrans` using a launcher + versioned generation layout (`dtlauncher.exe`, `current.json`, and `generations\<gen>\DirectTrans.exe`).
 3. Creates Start Menu shortcuts (`DirectTrans`, `Uninstall DirectTrans`) and optionally a Desktop icon. Launching via `dtlauncher.exe` enables Windows autostart (`HKCU\...\Run` pointing to `dtlauncher.exe`) and background auto-update (checks GitHub Releases, verifies `release-manifest.json` + `SHA256SUMS.txt`, and applies staged updates on **Restart to update** or next launch with automatic rollback recovery).
 4. On first run, a **LOADING…** progress screen appears, then **Settings** opens automatically — configure your API key and hotkeys (see **User manual** in the app).
@@ -17,9 +17,9 @@ Windows background app (system tray): select text in any application, press a gl
 
 ### Installer vs Portable (`DirectTrans_v*.exe`)
 
-| Feature | Installer (`DirectTrans-Setup_v3.0.0.exe`) — **Recommended** | Portable (`DirectTrans_v*.exe`) |
+| Feature | Installer (`DirectTrans-Setup_v3.1.0.exe`) — **Recommended** | Portable (`DirectTrans_v*.exe`) |
 | --- | --- | --- |
-| **Where to find** | `dist\DirectTrans-Setup_v3.0.0.exe` | `dist\archive\` (after build/cleanup) or built via `.\build.bat` |
+| **Where to find** | `dist\DirectTrans-Setup_v3.1.0.exe` | `dist\archive\` (after build/cleanup) or built via `.\build.bat` |
 | **Install location** | `%LOCALAPPDATA%\Programs\DirectTrans` (`dtlauncher.exe` + `generations\`) | Any fixed folder you choose (e.g. `C:\Apps\DirectTrans\`) |
 | **Start Menu / Uninstall** | Start Menu shortcuts + Windows **Installed apps** uninstaller (preserves user data by default) | None (manual shortcut / delete exe) |
 | **Windows autostart** | `HKCU\...\Run` launches `dtlauncher.exe --windows-autostart` | `HKCU\...\Run` launches the portable exe directly |
@@ -34,7 +34,7 @@ Windows background app (system tray): select text in any application, press a gl
 
 ### Settings
 
-Single screen: **UI language** (Vietnamese, English, Korean, Chinese, Japanese), **theme** picker, translation provider (10 providers: Gemini / GroqCloud / NVIDIA NIM / Google Free / OpenAI / Anthropic / DeepSeek / OpenRouter / Mistral / Together AI), API key and model, hotkeys, Windows startup, background update status/restart, User manual, and Feedback.
+Single screen: **UI language** (Vietnamese, English, Korean, Chinese, Japanese), **theme** picker, translation provider (5 providers: Gemini / GroqCloud / Cohere / Deepseek (paid) / Google Free), API key and model, hotkeys, Windows startup, background update status/restart, User manual, and Feedback.
 
 **Themes (four options):** Midnight Gold (dark gold), Aurora Glass (dark glass), Rose Champagne (light rose), and **Nord Snow** (light frost / Nord-inspired palette with blue accent). Theme applies to Settings and the translation popup.
 
@@ -105,7 +105,7 @@ direct-trans/
 │   ├── main.py              # App logic; use `python src/main.py` in dev
 │   ├── win32_startup_splash.py
 │   ├── config.py            # config.json, API keys (DPAPI)
-│   ├── translator.py        # Gemini, Groq, NVIDIA NIM, Google Free
+│   ├── translator.py        # Gemini, Groq, Cohere, DeepSeek, Google Free
 │   ├── hotkey_manager.py    # RegisterHotKey (Windows)
 │   ├── clipboard_util.py    # Copy / replace RTF
 │   ├── process_util.py      # Kill stale DirectTrans processes
