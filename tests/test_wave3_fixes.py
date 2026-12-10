@@ -18,7 +18,6 @@ from translator import (
     GeminiTranslator,
     GoogleFreeTranslator,
     GroqTranslator,
-    NvidiaTranslator,
     TranslationError,
     _model_supports_reasoning_effort,
     _wrap_user_text,
@@ -197,21 +196,11 @@ class TestGroqNvidiaReasoningEffortAndGeminiSecurity(unittest.TestCase):
 
         t.translate("Hello", "Vietnamese", "vi", api_key="k", model="openai/gpt-oss-120b")
         payload2 = mock_session.post.call_args[1]["json"]
-        self.assertEqual(payload2.get("reasoning_effort"), "low")
+        self.assertNotIn("reasoning_effort", payload2)
 
-    @patch("translator.requests.Session")
-    def test_nvidia_non_reasoning_model_omits_reasoning_effort(self, mock_session_cls):
-        mock_session = MagicMock()
-        mock_session_cls.return_value = mock_session
-        mock_resp = MagicMock(status_code=200)
-        mock_resp.json.return_value = {"choices": [{"message": {"content": "Xin chào"}}]}
-        mock_session.post.return_value = mock_resp
-
-        t = NvidiaTranslator()
-        t.translate("Hello", "Vietnamese", "vi", api_key="k", model="meta/llama-3.3-70b-instruct")
-        payload = mock_session.post.call_args[1]["json"]
-        self.assertNotIn("reasoning_effort", payload)
-        self.assertTrue(_model_supports_reasoning_effort("nvidia/nemotron-3.5-bolt-e4b"))
+        t.translate("Hello", "Vietnamese", "vi", api_key="k", model="qwen/qwen3-32b")
+        payload3 = mock_session.post.call_args[1]["json"]
+        self.assertEqual(payload3.get("reasoning_effort"), "none")
 
     @patch("translator.requests.Session")
     def test_gemini_url_encodes_model_and_escapes_text_breakout(self, mock_session_cls):

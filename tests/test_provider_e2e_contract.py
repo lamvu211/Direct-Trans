@@ -1,4 +1,4 @@
-"""Mocked HTTP translate path — all 10 provider IDs + Test-key path."""
+"""Mocked HTTP translate path — five provider IDs + Test-key path."""
 
 from __future__ import annotations
 
@@ -12,21 +12,16 @@ import requests
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
 from constants import (
-    PROVIDER_ANTHROPIC,
+    PROVIDER_COHERE,
     PROVIDER_DEEPSEEK,
     PROVIDER_GEMINI,
     PROVIDER_GOOGLE_FREE,
     PROVIDER_GROQ,
-    PROVIDER_MISTRAL,
-    PROVIDER_NVIDIA,
-    PROVIDER_OPENAI,
-    PROVIDER_OPENROUTER,
-    PROVIDER_TOGETHER,
 )
 from provider_registry import all_provider_specs, get_provider_spec
 from providers.adapters import build_translation_backends
 from translation.parsed import parse_gemini_response
-from translator import TranslationError
+from translator import GroqTranslator, OpenAIChatTranslator, TranslationError
 
 
 def _mock_session(mock_cls):
@@ -67,17 +62,19 @@ _GEMINI_THOUGHT = {
         }
     ]
 }
-_ANTHROPIC_OK = {"content": [{"type": "text", "text": "Bonjour"}]}
+_COHERE_OK = {
+    "message": {
+        "role": "assistant",
+        "content": [{"type": "text", "text": "Xin chào"}],
+    }
+}
 _GOOGLE_FREE_OK = [[["Xin chào", "Hello", None, None, 1]], None, "en"]
 
-# provider_id -> mock response body for success path
 _SUCCESS_PAYLOADS: dict[str, dict | list] = {
     PROVIDER_GEMINI: _GEMINI_OK,
     PROVIDER_GROQ: _OPENAI_CHAT_OK,
-    PROVIDER_NVIDIA: _OPENAI_CHAT_OK,
+    PROVIDER_COHERE: _COHERE_OK,
     PROVIDER_GOOGLE_FREE: _GOOGLE_FREE_OK,
-    PROVIDER_OPENAI: _OPENAI_CHAT_OK,
-    PROVIDER_ANTHROPIC: _ANTHROPIC_OK,
     PROVIDER_DEEPSEEK: {
         "choices": [
             {
@@ -88,23 +85,20 @@ _SUCCESS_PAYLOADS: dict[str, dict | list] = {
             }
         ]
     },
-    PROVIDER_OPENROUTER: _OPENAI_CHAT_OK,
-    PROVIDER_MISTRAL: _OPENAI_CHAT_OK,
-    PROVIDER_TOGETHER: _OPENAI_CHAT_OK,
 }
 
 
 class TestProviderRegistryBackends(unittest.TestCase):
-    def test_registry_exposes_ten_backends(self):
+    def test_registry_exposes_five_backends(self):
         backends = build_translation_backends()
         ids = {spec.id for spec in all_provider_specs()}
-        self.assertEqual(len(ids), 10)
+        self.assertEqual(len(ids), 5)
         self.assertEqual(set(backends.keys()), ids)
 
 
 class TestProviderE2EContract(unittest.TestCase):
     @patch("translator.requests.Session")
-    def test_all_ten_providers_translate_success_mock(self, mock_cls):
+    def test_all_five_providers_translate_success_mock(self, mock_cls):
         session = _mock_session(mock_cls)
         backends = build_translation_backends()
         for spec in all_provider_specs():
@@ -120,8 +114,6 @@ class TestProviderE2EContract(unittest.TestCase):
                 expected = "Hi" if spec.id == PROVIDER_DEEPSEEK else "Xin chào"
                 if spec.id == PROVIDER_GEMINI:
                     expected = "Hola"
-                elif spec.id == PROVIDER_ANTHROPIC:
-                    expected = "Bonjour"
                 self.assertEqual(out.text, expected)
 
     def test_gemini_parser_skips_thought_true_parts(self):
@@ -148,6 +140,28 @@ class TestProviderE2EContract(unittest.TestCase):
         )
         self.assertEqual(out.text, "Hi")
         self.assertNotIn("thinking", out.text)
+        payload = session.post.call_args[1]["json"]
+        self.assertEqual(payload.get("thinking"), {"type": "disabled"})
+
+    @patch("translator.requests.Session")
+    def test_groq_qwen3_disables_reasoning(self, mock_cls):
+        session = _mock_session(mock_cls)
+        _mock_json_200(session, _OPENAI_CHAT_OK)
+        GroqTranslator().translate(
+            "Hi", "Vietnamese", "vi", api_key="k", model="qwen/qwen3-32b"
+        )
+        payload = session.post.call_args[1]["json"]
+        self.assertEqual(payload.get("reasoning_effort"), "none")
+
+    @patch("translator.requests.Session")
+    def test_groq_gpt_oss_omits_reasoning_effort(self, mock_cls):
+        session = _mock_session(mock_cls)
+        _mock_json_200(session, _OPENAI_CHAT_OK)
+        GroqTranslator().translate(
+            "Hi", "Vietnamese", "vi", api_key="k", model="openai/gpt-oss-120b"
+        )
+        payload = session.post.call_args[1]["json"]
+        self.assertNotIn("reasoning_effort", payload)
 
     @patch("translator.requests.Session")
     def test_google_free_translate_mock(self, mock_cls):
@@ -170,48 +184,10 @@ class TestProviderE2EContract(unittest.TestCase):
         self.assertIn("Settings", str(ctx.exception))
         self.assertIn("Load models", str(ctx.exception))
 
-    @patch("translator.requests.Session")
-    def test_openrouter_404_model_unavailable_actionable(self, mock_cls):
-        session = _mock_session(mock_cls)
-        _mock_http_error(session, 404, "model does not exist")
-        spec = get_provider_spec(PROVIDER_OPENROUTER)
-        with self.assertRaises(TranslationError) as ctx:
-            build_translation_backends()[PROVIDER_OPENROUTER].translate(
-                "Hi",
-                "Vietnamese",
-                "vi",
-                api_key="k",
-                model=spec.default_model,
-            )
-        self.assertEqual(ctx.exception.code, "HTTP_404")
-        self.assertIn("OpenRouter", str(ctx.exception))
-        self.assertIn("Settings", str(ctx.exception))
-
-    @patch("translator.requests.Session")
-    def test_anthropic_404_model_unavailable_actionable(self, mock_cls):
-        session = _mock_session(mock_cls)
-        _mock_http_error(session, 404, "model: claude-unknown not found")
-        with self.assertRaises(TranslationError) as ctx:
-            build_translation_backends()[PROVIDER_ANTHROPIC].translate(
-                "Hi", "French", "fr", api_key="k", model="claude-unknown"
-            )
-        self.assertEqual(ctx.exception.code, "HTTP_404")
-        self.assertIn("Settings", str(ctx.exception))
-
-    @patch("translator.requests.Session")
-    def test_openai_empty_raises_actionable(self, mock_cls):
-        session = _mock_session(mock_cls)
-        _mock_json_200(session, {"choices": [{"message": {"content": ""}}]})
-        with self.assertRaises(TranslationError) as ctx:
-            build_translation_backends()[PROVIDER_OPENAI].translate(
-                "Hi", "Vietnamese", "vi", api_key="k", model="bad-model"
-            )
-        self.assertIn("Settings", str(ctx.exception))
-
     def test_missing_api_key_negative(self):
-        backend = build_translation_backends()[PROVIDER_MISTRAL]
+        backend = build_translation_backends()[PROVIDER_COHERE]
         with self.assertRaises(TranslationError) as ctx:
-            backend.translate("Hi", "Vietnamese", "vi", api_key="", model="mistral-small")
+            backend.translate("Hi", "Vietnamese", "vi", api_key="", model="command-a-03-2025")
         self.assertEqual(ctx.exception.code, "NO_API_KEY")
 
     @patch("translator.requests.Session")

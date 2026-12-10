@@ -104,6 +104,36 @@ def parse_openai_chat_completion(
     )
 
 
+def parse_cohere_v2_chat(data: dict, provider_label: str) -> ParsedTranslation:
+    from translator import TranslationError
+
+    message = data.get("message") or {}
+    content = message.get("content") or []
+    chunks: list[str] = []
+    for block in content:
+        if isinstance(block, dict) and block.get("type") == "text":
+            text_part = (block.get("text") or "").strip()
+            if text_part:
+                chunks.append(text_part)
+    text = "".join(chunks).strip()
+    finish = data.get("finish_reason")
+    truncated = _is_truncated_finish(finish)
+    if not text:
+        raise TranslationError(
+            f"{provider_label} returned an empty translation. "
+            "Check the model name in Settings.",
+            code="PARSE",
+        )
+    return ParsedTranslation(
+        text=text,
+        meta=ParsedTranslationMeta(
+            finish_reason=finish,
+            truncated=truncated,
+            empty=False,
+        ),
+    )
+
+
 def parse_anthropic_messages(data: dict, provider_label: str) -> ParsedTranslation:
     from translator import TranslationError
 

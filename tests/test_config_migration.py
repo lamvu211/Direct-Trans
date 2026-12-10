@@ -148,7 +148,7 @@ class TestRoamingToLocalMigration(unittest.TestCase):
             ):
                 run_config_migration_hook()
                 cfg = Config()
-            self.assertEqual(cfg.data["translation_provider"], "nvidia")
+            self.assertEqual(cfg.data["translation_provider"], "gemini")
 
     def test_roaming_preferred_over_beside_exe(self):
         import tempfile
