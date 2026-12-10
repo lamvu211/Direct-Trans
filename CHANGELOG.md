@@ -1,5 +1,15 @@
 # Changelog
 
+## v3.0.0
+- **Installer (`DirectTrans-Setup_v3.0.0.exe`)**: Added per-user Inno Setup 6 installer (`installer/directtrans.iss`, `scripts/build_installer.ps1`) installing without UAC to `%LOCALAPPDATA%\Programs\DirectTrans` with `dtlauncher.exe`, versioned `generations\<gen>\DirectTrans.exe`, `current.json`, Start Menu shortcuts, HKCU `Run` autostart pointing to `dtlauncher.exe`, and clean uninstaller (preserving user data by default with optional deletion).
+- **Installer vs Portable**: Recommended user entry point is now **`dist/DirectTrans-Setup_v3.0.0.exe`** (with `dtlauncher.exe` background auto-update and rollback support); standalone `DirectTrans_v*.exe` builds are kept as portable/payload artifacts.
+- **Config Migration**: Automatically migrates legacy v2 `config.json` (beside-exe portable or `%APPDATA%\DirectTrans\`) to `%LOCALAPPDATA%\DirectTrans\config.json` (`config_version: 1`) while preserving DPAPI-encrypted API keys, creating backups, writing `migration.json`, and retiring Roaming secrets.
+- **Auto-Update**: Added background update check (`src/update_service.py`), `release-manifest.json` + `SHA256SUMS.txt` verification, `.part` resume download, staging re-verification, non-blocking coordinator apply (`src/update_coordinator.py`) on **Restart to update** or next launch via `dtlauncher.exe` (Quit does not apply), and generation rollback recovery (`src/launch_health.py`).
+- **Providers**: Expanded from 4 to 10 E2E translation providers (**Gemini**, **GroqCloud**, **NVIDIA NIM**, **Google Free**, **OpenAI**, **Anthropic**, **DeepSeek**, **OpenRouter**, **Mistral**, **Together AI**) via `src/provider_registry.py` and `src/providers/adapters.py`.
+- **Translation Layout**: Added structured `ParsedTranslation` (`src/translation/parsed.py`, `src/translation/layout.py`) with truncated-output detection and partial popup warning (disables Replace/auto-paste when truncated).
+- **Popup Lock**: Added persistent **🔒 Lock** toggle in the translation popup (OFF by default); when ON, keeps the popup open across outside clicks, Esc, and Replace, and reuses the same popup frame for subsequent translations.
+- **Build**: `APP_VERSION` **3.0.0**; primary installer **`DirectTrans-Setup_v3.0.0.exe`** (with `DirectTrans_v3.0.0.exe`, `dtlauncher_v3.0.0.exe`, `release-manifest.json`, and `SHA256SUMS.txt`).
+
 ## v2.0.19
 - **Word / Korean**: Fix missing mid-word spaces in RTF output by merging visual style runs; escape preserved RTF Unicode whitespace on replace output.
 - **Word / RTF**: Rewrite `lang` fcharset/af, handle RTF visible controls, and split CJK runs in **`FontMapper`**.
