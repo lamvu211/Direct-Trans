@@ -1584,13 +1584,7 @@ class QtPopupWindow:
                 run_on_main(restore_and_error)
                 return
 
-            def finish_replace():
-                if self.is_popup_lock_enabled():
-                    self.restore_visible()
-                else:
-                    self.close()
-
-            run_on_main(finish_replace)
+            run_on_main(self.close)
 
         threading.Thread(target=perform_paste, daemon=True).start()
 
