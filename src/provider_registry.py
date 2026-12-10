@@ -1,5 +1,5 @@
 """
-provider_registry.py — v3.0.0 translation provider metadata (10 rows E2E).
+provider_registry.py — v3.1 translation provider metadata (5 providers E2E).
 Endpoints are desktop-client internal; never expose in user-facing strings.
 """
 
@@ -7,18 +7,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from constants import (
+    COHERE_DEFAULT_MODEL,
     DEFAULT_GEMINI_MODEL,
-    NVIDIA_DEFAULT_MODEL,
-    PROVIDER_ANTHROPIC,
+    DEEPSEEK_DEFAULT_MODEL,
+    PROVIDER_COHERE,
     PROVIDER_DEEPSEEK,
     PROVIDER_GEMINI,
     PROVIDER_GOOGLE_FREE,
     PROVIDER_GROQ,
-    PROVIDER_MISTRAL,
-    PROVIDER_NVIDIA,
-    PROVIDER_OPENAI,
-    PROVIDER_OPENROUTER,
-    PROVIDER_TOGETHER,
 )
 
 
@@ -26,7 +22,7 @@ from constants import (
 class ProviderSpec:
     id: str
     display_name: str
-    adapter_family: str  # gemini_native | openai_chat | anthropic_messages | google_free
+    adapter_family: str  # gemini_native | openai_chat | cohere_v2 | google_free
     endpoint_base: str
     default_model: str
     needs_api_key: bool
@@ -83,15 +79,27 @@ PROVIDER_REGISTRY: tuple[ProviderSpec, ...] = (
         "https://api.groq.com/openai/v1",
         "openai/gpt-oss-120b",
         "https://console.groq.com/keys",
-        "https://console.groq.com/docs/openai",
+        "https://console.groq.com/docs/reasoning",
+    ),
+    ProviderSpec(
+        id=PROVIDER_COHERE,
+        display_name="Cohere",
+        adapter_family="cohere_v2",
+        endpoint_base="https://api.cohere.com",
+        default_model=COHERE_DEFAULT_MODEL,
+        needs_api_key=True,
+        get_api_key_url="https://dashboard.cohere.com/api-keys",
+        protocol_doc_url="https://docs.cohere.com/reference/chat",
+        models_list_strategy="fixed_list",
+        chat_completions_path="/v2/chat",
     ),
     _openai_row(
-        PROVIDER_NVIDIA,
-        "NVIDIA NIM",
-        "https://integrate.api.nvidia.com/v1",
-        NVIDIA_DEFAULT_MODEL,
-        "https://build.nvidia.com/settings/api-keys",
-        "https://docs.api.nvidia.com/",
+        PROVIDER_DEEPSEEK,
+        "Deepseek (paid)",
+        "https://api.deepseek.com",
+        DEEPSEEK_DEFAULT_MODEL,
+        "https://platform.deepseek.com/api_keys",
+        "https://api-docs.deepseek.com/guides/thinking_mode",
     ),
     ProviderSpec(
         id=PROVIDER_GOOGLE_FREE,
@@ -103,58 +111,6 @@ PROVIDER_REGISTRY: tuple[ProviderSpec, ...] = (
         get_api_key_url=None,
         protocol_doc_url="https://cloud.google.com/translate/docs",
         models_list_strategy="fixed_list",
-    ),
-    _openai_row(
-        PROVIDER_OPENAI,
-        "OpenAI",
-        "https://api.openai.com/v1",
-        "gpt-4.1-mini",
-        "https://platform.openai.com/api-keys",
-        "https://platform.openai.com/docs/models",
-    ),
-    ProviderSpec(
-        id=PROVIDER_ANTHROPIC,
-        display_name="Anthropic",
-        adapter_family="anthropic_messages",
-        endpoint_base="https://api.anthropic.com/v1",
-        default_model="claude-sonnet-4-6",
-        needs_api_key=True,
-        get_api_key_url="https://console.anthropic.com/settings/keys",
-        protocol_doc_url="https://docs.anthropic.com/en/api/messages",
-        models_list_strategy="remote_catalog",
-        chat_completions_path="/messages",
-    ),
-    _openai_row(
-        PROVIDER_DEEPSEEK,
-        "DeepSeek",
-        "https://api.deepseek.com",
-        "deepseek-flash",
-        "https://platform.deepseek.com/api_keys",
-        "https://api-docs.deepseek.com/",
-    ),
-    _openai_row(
-        PROVIDER_OPENROUTER,
-        "OpenRouter",
-        "https://openrouter.ai/api/v1",
-        "meta-llama/llama-3.3-70b-instruct",
-        "https://openrouter.ai/keys",
-        "https://openrouter.ai/docs/api-reference/overview",
-    ),
-    _openai_row(
-        PROVIDER_MISTRAL,
-        "Mistral",
-        "https://api.mistral.ai/v1",
-        "mistral-small-latest",
-        "https://console.mistral.ai/api-keys/",
-        "https://docs.mistral.ai/getting-started/models/models_overview/",
-    ),
-    _openai_row(
-        PROVIDER_TOGETHER,
-        "Together AI",
-        "https://api.together.ai/v1",
-        "meta-llama/Llama-3.3-70B-Instruct-Turbo",
-        "https://api.together.ai/settings/api-keys",
-        "https://docs.together.ai/reference/chat-completions",
     ),
 )
 

@@ -10,7 +10,7 @@ import tempfile
 from unittest.mock import patch
 
 from config import Config
-from constants import MODE_POPUP, PROVIDER_GEMINI, PROVIDER_GROQ, PROVIDER_NVIDIA
+from constants import MODE_POPUP, PROVIDER_GEMINI, PROVIDERS_NEED_API_KEY
 
 
 def make_public_screenshot_config() -> Config:
@@ -23,11 +23,7 @@ def make_public_screenshot_config() -> Config:
     config.data = copy.deepcopy(Config.DEFAULT_CONFIG)
     config.data["ui_language"] = "en"
     config.data["translation_provider"] = PROVIDER_GEMINI
-    config.data["api_keys"] = {
-        PROVIDER_GEMINI: "",
-        PROVIDER_GROQ: "",
-        PROVIDER_NVIDIA: "",
-    }
+    config.data["api_keys"] = {pid: "" for pid in PROVIDERS_NEED_API_KEY}
     config.data["hotkeys"] = [
         {
             "id": "00000000-0000-4000-8000-000000000001",

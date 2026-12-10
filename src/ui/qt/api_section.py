@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from constants import NVIDIA_DEFAULT_MODEL, PROVIDER_GOOGLE_FREE
+from constants import PROVIDER_GOOGLE_FREE
 from provider_catalog import list_remote_models
 from provider_registry import all_provider_specs, get_provider_spec
 from ui.i18n import TRANSLATIONS
@@ -440,7 +440,7 @@ class ApiSection(QWidget):
         ]
         spec = get_provider_spec(provider)
         if spec and spec.models_list_strategy == "fixed_list":
-            return model_name == spec.default_model or model_name == NVIDIA_DEFAULT_MODEL
+            return model_name == spec.default_model
         whitelist = ["gemini", "gemma", "llama", "mistral", "mixtral", "qwen", "deepseek", "gpt", "nemotron", "nvidia"]
         clutter = ["preview", "experimental", "001", "002", "customtools"]
         if not any(wl in name_lower for wl in whitelist):

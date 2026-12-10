@@ -1,4 +1,4 @@
-"""Provider registry metadata (v3 Wave 2)."""
+"""Provider registry metadata (v3.1 — five providers)."""
 
 import os
 import sys
@@ -6,7 +6,14 @@ import unittest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
-from constants import PROVIDER_GOOGLE_FREE, PROVIDERS_NEED_API_KEY
+from constants import (
+    PROVIDER_COHERE,
+    PROVIDER_DEEPSEEK,
+    PROVIDER_GEMINI,
+    PROVIDER_GROQ,
+    PROVIDER_GOOGLE_FREE,
+    PROVIDERS_NEED_API_KEY,
+)
 from provider_registry import (
     all_provider_specs,
     get_provider_spec,
@@ -17,10 +24,24 @@ from providers.adapters import build_translation_backends
 
 
 class TestProviderRegistry(unittest.TestCase):
-    def test_registry_has_ten_rows(self):
+    def test_registry_has_five_rows(self):
         specs = all_provider_specs()
-        self.assertEqual(len(specs), 10)
-        self.assertEqual(len({s.id for s in specs}), 10)
+        self.assertEqual(len(specs), 5)
+        self.assertEqual(len({s.id for s in specs}), 5)
+        expected = {
+            PROVIDER_GEMINI,
+            PROVIDER_GROQ,
+            PROVIDER_COHERE,
+            PROVIDER_DEEPSEEK,
+            PROVIDER_GOOGLE_FREE,
+        }
+        self.assertEqual({s.id for s in specs}, expected)
+
+    def test_cohere_uses_v2_chat_endpoint(self):
+        spec = get_provider_spec(PROVIDER_COHERE)
+        assert spec is not None
+        self.assertEqual(spec.default_model, "command-a-03-2025")
+        self.assertEqual(spec.chat_completions_url(), "https://api.cohere.com/v2/chat")
 
     def test_google_free_has_no_key_url(self):
         spec = get_provider_spec(PROVIDER_GOOGLE_FREE)
@@ -37,11 +58,11 @@ class TestProviderRegistry(unittest.TestCase):
     def test_all_keyed_providers_in_needs_api_key(self):
         keyed = {s.id for s in all_provider_specs() if s.needs_api_key}
         self.assertEqual(set(providers_needing_api_key()), keyed)
-        self.assertEqual(len(PROVIDERS_NEED_API_KEY), 9)
+        self.assertEqual(len(PROVIDERS_NEED_API_KEY), 4)
 
     def test_build_backends_for_all_ids(self):
         backends = build_translation_backends()
-        self.assertEqual(len(backends), 10)
+        self.assertEqual(len(backends), 5)
         for spec in all_provider_specs():
             self.assertIn(spec.id, backends)
             self.assertIsNotNone(backends[spec.id])

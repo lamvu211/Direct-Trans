@@ -19,19 +19,14 @@ from config import (
     delete_user_data_directories,
     run_config_migration_hook,
 )
-from constants import (
-    PROVIDER_GEMINI,
-    PROVIDER_MISTRAL,
-    PROVIDER_NVIDIA,
-    PROVIDER_OPENROUTER,
-)
+from constants import DEFAULT_PROVIDER, PROVIDER_COHERE, PROVIDER_GEMINI
 
 
 class TestB1LegacyProviderKeys(unittest.TestCase):
-    def test_v3_mistral_openrouter_keys_survive_two_loads(self):
+    def test_retired_provider_keys_stripped_on_load(self):
         with unittest.mock.patch("config.Config._resolve_config_path") as resolve:
             with unittest.mock.patch("config._retire_roaming_secrets_if_needed"):
-                td = Path(os.environ["TEMP"]) / "dt_sec_b1_v3"
+                td = Path(os.environ["TEMP"]) / "dt_sec_b1_v31"
                 import shutil
 
                 shutil.rmtree(td, ignore_errors=True)
@@ -39,29 +34,30 @@ class TestB1LegacyProviderKeys(unittest.TestCase):
                 cfg_path = td / "config.json"
                 payload = {
                     "config_version": CONFIG_VERSION_V3,
-                    "translation_provider": PROVIDER_OPENROUTER,
+                    "translation_provider": "openrouter",
                     "api_keys": {
-                        PROVIDER_MISTRAL: "dpapi:aa11",
-                        PROVIDER_OPENROUTER: "dpapi:bb22",
-                        PROVIDER_NVIDIA: "",
+                        "mistral": "dpapi:aa11",
+                        "openrouter": "dpapi:bb22",
+                        "nvidia": "",
+                        PROVIDER_GEMINI: "dpapi:gg",
                     },
-                    "models": {},
+                    "models": {"nvidia": "x"},
                     "hotkeys": [],
                 }
                 cfg_path.write_text(json.dumps(payload), encoding="utf-8")
                 resolve.return_value = str(cfg_path)
 
-                cfg1 = Config()
-                cfg2 = Config()
+                cfg = Config()
+                self.assertEqual(cfg.get_provider(), DEFAULT_PROVIDER)
+                self.assertNotIn("openrouter", cfg.data["api_keys"])
+                self.assertNotIn("mistral", cfg.data["api_keys"])
+                self.assertNotIn("nvidia", cfg.data["api_keys"])
+                self.assertIn(PROVIDER_GEMINI, cfg.data["api_keys"])
 
-                self.assertEqual(cfg2.data["api_keys"][PROVIDER_MISTRAL], "dpapi:aa11")
-                self.assertEqual(cfg2.data["api_keys"][PROVIDER_OPENROUTER], "dpapi:bb22")
-                self.assertEqual(cfg2.data["api_keys"][PROVIDER_NVIDIA], "")
-
-    def test_v3_does_not_copy_mistral_to_nvidia(self):
+    def test_retired_provider_selection_migrates_to_default(self):
         with unittest.mock.patch("config.Config._resolve_config_path") as resolve:
             with unittest.mock.patch("config._retire_roaming_secrets_if_needed"):
-                td = Path(os.environ["TEMP"]) / "dt_sec_b1_nvidia"
+                td = Path(os.environ["TEMP"]) / "dt_sec_b1_retired_prov"
                 import shutil
 
                 shutil.rmtree(td, ignore_errors=True)
@@ -71,8 +67,8 @@ class TestB1LegacyProviderKeys(unittest.TestCase):
                     json.dumps(
                         {
                             "config_version": CONFIG_VERSION_V3,
-                            "translation_provider": PROVIDER_MISTRAL,
-                            "api_keys": {PROVIDER_MISTRAL: "dpapi:secret-m", PROVIDER_NVIDIA: ""},
+                            "translation_provider": "nvidia",
+                            "api_keys": {PROVIDER_GEMINI: ""},
                             "hotkeys": [],
                         }
                     ),
@@ -80,16 +76,15 @@ class TestB1LegacyProviderKeys(unittest.TestCase):
                 )
                 resolve.return_value = str(cfg_path)
                 cfg = Config()
-                self.assertEqual(cfg.get_provider(), PROVIDER_MISTRAL)
-                self.assertNotEqual(cfg.data["api_keys"].get(PROVIDER_NVIDIA), "dpapi:secret-m")
+                self.assertEqual(cfg.get_provider(), PROVIDER_GEMINI)
 
-    def test_v3_mistral_provider_persists_save_reload(self):
+    def test_cohere_key_persists_save_reload(self):
         with unittest.mock.patch("config.Config._resolve_config_path") as resolve:
             with unittest.mock.patch("config._retire_roaming_secrets_if_needed"):
                 with unittest.mock.patch.object(
                     Config, "_encrypt_key", side_effect=lambda plain: f"enc:{plain}"
                 ):
-                    td = Path(os.environ["TEMP"]) / "dt_sec_b1_mistral_persist"
+                    td = Path(os.environ["TEMP"]) / "dt_sec_b1_cohere"
                     import shutil
 
                     shutil.rmtree(td, ignore_errors=True)
@@ -100,7 +95,7 @@ class TestB1LegacyProviderKeys(unittest.TestCase):
                             {
                                 "config_version": CONFIG_VERSION_V3,
                                 "translation_provider": PROVIDER_GEMINI,
-                                "api_keys": {PROVIDER_MISTRAL: ""},
+                                "api_keys": {PROVIDER_COHERE: ""},
                                 "hotkeys": [],
                             }
                         ),
@@ -109,29 +104,18 @@ class TestB1LegacyProviderKeys(unittest.TestCase):
                     resolve.return_value = str(cfg_path)
 
                     cfg = Config()
-                    cfg.set_provider(PROVIDER_MISTRAL)
-                    cfg.set_api_key(PROVIDER_MISTRAL, "mistral-secret-key")
+                    cfg.set_provider(PROVIDER_COHERE)
+                    cfg.set_api_key(PROVIDER_COHERE, "cohere-secret")
                     cfg.save()
 
-                    on_disk = json.loads(cfg_path.read_text(encoding="utf-8"))
-                    self.assertEqual(on_disk["translation_provider"], PROVIDER_MISTRAL)
-                    self.assertEqual(
-                        on_disk["api_keys"][PROVIDER_MISTRAL],
-                        "enc:mistral-secret-key",
-                    )
-
                     cfg2 = Config()
-                    self.assertEqual(cfg2.get_provider(), PROVIDER_MISTRAL)
+                    self.assertEqual(cfg2.get_provider(), PROVIDER_COHERE)
                     self.assertEqual(
-                        cfg2.data["api_keys"].get(PROVIDER_MISTRAL),
-                        "enc:mistral-secret-key",
-                    )
-                    self.assertEqual(
-                        cfg2.data["api_keys"].get(PROVIDER_OPENROUTER, ""),
-                        "",
+                        cfg2.data["api_keys"].get(PROVIDER_COHERE),
+                        "enc:cohere-secret",
                     )
 
-    def test_legacy_v2_copies_mistral_to_openrouter_not_nvidia(self):
+    def test_legacy_v2_mistral_migrates_to_gemini(self):
         with unittest.mock.patch("config.Config._resolve_config_path") as resolve:
             with unittest.mock.patch("config._retire_roaming_secrets_if_needed"):
                 td = Path(os.environ["TEMP"]) / "dt_sec_b1_v2"
@@ -153,10 +137,7 @@ class TestB1LegacyProviderKeys(unittest.TestCase):
                 )
                 resolve.return_value = str(cfg_path)
                 cfg = Config()
-                self.assertEqual(cfg.get_provider(), PROVIDER_OPENROUTER)
-                self.assertEqual(cfg.data["api_keys"].get("mistral"), "dpapi:legacy-m")
-                self.assertEqual(cfg.data["api_keys"].get(PROVIDER_OPENROUTER), "dpapi:legacy-m")
-                self.assertNotEqual(cfg.data["api_keys"].get(PROVIDER_NVIDIA), "dpapi:legacy-m")
+                self.assertEqual(cfg.get_provider(), PROVIDER_GEMINI)
 
 
 class TestB3DpapiFailClosed(unittest.TestCase):

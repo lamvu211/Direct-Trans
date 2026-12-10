@@ -404,13 +404,21 @@ _OPENAI_O_SERIES_RE = re.compile(r"(?:^|/)(?:o1|o3|o4-mini)(?:$|-)", re.IGNORECA
 
 
 def _model_supports_reasoning_effort(model: str) -> bool:
-    """Only include reasoning_effort for models known to support it."""
+    """Models that expose a provider-specific reasoning/thinking control."""
     name = (model or "").lower().strip()
     if not name:
         return False
     if any(token in name for token in _REASONING_EFFORT_MODEL_TOKENS):
         return True
     return bool(_OPENAI_O_SERIES_RE.search(name))
+
+
+def _groq_disable_reasoning_params(model: str) -> dict:
+    """Groq Qwen3 models accept reasoning_effort=none to disable thinking."""
+    name = (model or "").lower().strip()
+    if "qwen3" in name or name.startswith("qwen/qwen3"):
+        return {"reasoning_effort": "none"}
+    return {}
 
 
 class GeminiTranslator(BaseHTTPTranslator):
@@ -480,8 +488,7 @@ class GroqTranslator(BaseHTTPTranslator):
             ],
             "temperature": 0.3,
         }
-        if _model_supports_reasoning_effort(model):
-            payload["reasoning_effort"] = "low"
+        payload.update(_groq_disable_reasoning_params(model))
 
         try:
             data = self._make_request_with_retry(
@@ -521,9 +528,6 @@ class NvidiaTranslator(BaseHTTPTranslator):
             ],
             "temperature": 0.3,
         }
-        if _model_supports_reasoning_effort(model):
-            payload["reasoning_effort"] = "low"
-
         try:
             data = self._make_request_with_retry(
                 url=NVIDIA_CHAT_COMPLETIONS_URL,
@@ -552,7 +556,7 @@ class OpenAIChatTranslator(BaseHTTPTranslator):
         default_model: str,
         extra_headers: dict | None = None,
         ignore_reasoning_content: bool = False,
-        reasoning_effort_models: bool = False,
+        disable_deepseek_thinking: bool = False,
     ):
         super().__init__()
         self._provider_id = provider_id
@@ -561,7 +565,7 @@ class OpenAIChatTranslator(BaseHTTPTranslator):
         self._default_model = default_model
         self._extra_headers = extra_headers or {}
         self._ignore_reasoning_content = ignore_reasoning_content
-        self._reasoning_effort_models = reasoning_effort_models
+        self._disable_deepseek_thinking = disable_deepseek_thinking
 
     def translate(
         self, text: str, target_lang_name: str, target_lang_code: str, **kwargs
@@ -589,8 +593,8 @@ class OpenAIChatTranslator(BaseHTTPTranslator):
             ],
             "temperature": 0.3,
         }
-        if self._reasoning_effort_models and _model_supports_reasoning_effort(model):
-            payload["reasoning_effort"] = "low"
+        if self._disable_deepseek_thinking:
+            payload["thinking"] = {"type": "disabled"}
 
         try:
             data = self._make_request_with_retry(
@@ -605,6 +609,62 @@ class OpenAIChatTranslator(BaseHTTPTranslator):
                     self._provider_label,
                     ignore_reasoning_content=self._ignore_reasoning_content,
                 ),
+                self._provider_label,
+            )
+        except TranslationError as e:
+            raise _remap_model_http_error(e, self._provider_label)
+        except (KeyError, IndexError, TypeError) as e:
+            raise TranslationError(
+                f"Unexpected {self._provider_label} response format: {e}", code="PARSE"
+            )
+
+
+class CohereV2ChatTranslator(BaseHTTPTranslator):
+    """Cohere Chat API v2 (POST /v2/chat)."""
+
+    def __init__(self, provider_label: str, chat_url: str, *, default_model: str):
+        super().__init__()
+        self._provider_label = provider_label
+        self._chat_url = chat_url
+        self._default_model = default_model
+
+    def translate(
+        self, text: str, target_lang_name: str, target_lang_code: str, **kwargs
+    ) -> ParsedTranslation:
+        from translation.parsed import parse_cohere_v2_chat
+
+        api_key = kwargs.get("api_key", "")
+        model = kwargs.get("model", self._default_model)
+        if not api_key:
+            raise TranslationError(
+                f"{self._provider_label} API key not configured", code="NO_API_KEY"
+            )
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+        system = _system_prompt(
+            target_lang_name, kwargs.get("preserve_excel_layout", False)
+        )
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": _wrap_user_text(text)},
+            ],
+            "temperature": 0.3,
+        }
+
+        try:
+            data = self._make_request_with_retry(
+                url=self._chat_url,
+                headers=headers,
+                json_payload=payload,
+                timeout=self._http_timeout(kwargs),
+            )
+            return _finalize_parsed(
+                parse_cohere_v2_chat(data, self._provider_label),
                 self._provider_label,
             )
         except TranslationError as e:
