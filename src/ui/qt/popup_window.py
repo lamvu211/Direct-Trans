@@ -1275,10 +1275,15 @@ class QtPopupWindow:
         enabled = self.is_popup_lock_enabled()
         self._lock_btn.blockSignals(True)
         self._lock_btn.setChecked(enabled)
-        self._lock_btn.setText(f"🔒 {t.get('lock_btn', 'Lock')}")
+        icon = "🔒" if enabled else "🔓"
+        self._lock_btn.setText(f"{icon} {t.get('lock_btn', 'Lock')}")
         tip = t.get("lock_tip_on" if enabled else "lock_tip_off", "")
         self._lock_btn.setToolTip(tip)
+        self._lock_btn.setAccessibleDescription(tip)
         self._lock_btn.blockSignals(False)
+        self._lock_btn.style().unpolish(self._lock_btn)
+        self._lock_btn.style().polish(self._lock_btn)
+        self._lock_btn.update()
 
     def _on_lock_toggled(self, checked: bool) -> None:
         if self.config:
@@ -1579,13 +1584,7 @@ class QtPopupWindow:
                 run_on_main(restore_and_error)
                 return
 
-            def finish_replace():
-                if self.is_popup_lock_enabled():
-                    self.restore_visible()
-                else:
-                    self.close()
-
-            run_on_main(finish_replace)
+            run_on_main(self.close)
 
         threading.Thread(target=perform_paste, daemon=True).start()
 

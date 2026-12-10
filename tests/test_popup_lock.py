@@ -268,7 +268,7 @@ class PopupLockTests(unittest.TestCase):
         self.assertGreaterEqual(fg.left(), avail.left())
         self.assertGreaterEqual(fg.top(), avail.top())
 
-    def test_replace_keeps_popup_when_lock_on(self):
+    def test_replace_closes_popup_when_lock_on(self):
         self.config.set_popup_lock_enabled(True)
         popup = QtPopupWindow(config=self.config)
         popup.show(
@@ -286,7 +286,8 @@ class PopupLockTests(unittest.TestCase):
         ):
             popup._replace()
         self.app.processEvents()
-        self.assertTrue(popup.window.isVisible())
+        self.assertIsNone(popup.window)
+        self.assertNotIn(popup, QtPopupWindow.open_popups)
 
     @staticmethod
     def _run_sync(target):
