@@ -54,6 +54,9 @@ Name: "{autoprograms}\DirectTrans\DirectTrans"; Filename: "{app}\dtlauncher.exe"
 Name: "{autoprograms}\DirectTrans\Uninstall DirectTrans"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\DirectTrans"; Filename: "{app}\dtlauncher.exe"; IconFilename: "{app}\dtlauncher.exe"; Tasks: desktopicon
 
+[Run]
+Filename: "{app}\dtlauncher.exe"; Description: "Launch DirectTrans"; Flags: nowait postinstall skipifsilent
+
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\generations"
 Type: files; Name: "{app}\current.json"
