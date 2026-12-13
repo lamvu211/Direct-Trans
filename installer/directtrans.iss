@@ -1,8 +1,8 @@
-; DirectTrans v3.1.2 — Per-User Inno Setup 6 Installer (Architecture A: kernel32.dll)
+; DirectTrans v3.1.3 — Per-User Inno Setup 6 Installer (Architecture A: kernel32.dll)
 ; Implements v3.0.0-app-install-spec.md and v3.0.0-update-contract.md
 
 #ifndef AppVersion
-  #define AppVersion "3.1.2"
+  #define AppVersion "3.1.3"
 #endif
 #ifndef AppExe
   #define AppExe "..\dist\DirectTrans_v" + AppVersion + ".exe"
