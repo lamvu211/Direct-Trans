@@ -617,7 +617,7 @@ class QtPopupWindow:
                 "⚠ Bản dịch có thể bị cắt ngắn (truncated). "
                 "Replace bị tắt — bạn vẫn có thể Copy."
             ),
-            "lock_btn": "Khóa",
+            "lock_btn": "Khóa popup",
             "lock_tip_on": "Giữ popup đến khi bạn bấm đóng (✕)",
             "lock_tip_off": "Tự ẩn khi click ngoài hoặc đổi cửa sổ",
         },
@@ -639,7 +639,7 @@ class QtPopupWindow:
                 "⚠ Translation may be incomplete (truncated). "
                 "Replace is disabled — you can still Copy."
             ),
-            "lock_btn": "Lock",
+            "lock_btn": "Lock Popup",
             "lock_tip_on": "Keep popup open until you close it (✕)",
             "lock_tip_off": "Auto-hide on outside click or app switch",
         },
@@ -884,7 +884,7 @@ class QtPopupWindow:
         lock_row_layout = QHBoxLayout(lock_row)
         lock_row_layout.setContentsMargins(0, 0, 0, 0)
         lock_row_layout.setSpacing(6)
-        self._lock_label = QLabel(t.get("lock_btn", "Lock"))
+        self._lock_label = QLabel(t.get("lock_btn", "Lock Popup"))
         self._lock_label.setObjectName("lockLabel")
         self._lock_switch = QCheckBox()
         self._lock_switch.setObjectName("popupLockSwitch")
@@ -1305,7 +1305,7 @@ class QtPopupWindow:
         if self._lock_label:
             self._lock_label.setToolTip(tip)
         self._lock_switch.setToolTip(tip)
-        self._lock_switch.setAccessibleName(t.get("lock_btn", "Lock"))
+        self._lock_switch.setAccessibleName(t.get("lock_btn", "Lock Popup"))
         self._lock_switch.setAccessibleDescription(tip)
         self._lock_switch.setProperty("lockActive", enabled)
         self._lock_switch.blockSignals(False)

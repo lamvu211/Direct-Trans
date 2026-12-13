@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import tempfile
@@ -11,6 +12,71 @@ from autostart_util import resolve_autostart_target
 from config import Config
 from constants import WINDOWS_AUTOSTART_ARG
 import main
+
+
+class TestAutostartConfigDefaults(unittest.TestCase):
+    def test_first_run_defaults_auto_start_on_and_writes_registry(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "config.json"
+            fake_key = MagicMock()
+            fake_key.__enter__.return_value = fake_key
+            with patch("config.Config._resolve_config_path", return_value=str(cfg_path)), patch(
+                "winreg.OpenKey", return_value=fake_key
+            ), patch("winreg.SetValueEx") as set_val:
+                cfg = Config()
+
+            self.assertTrue(cfg.is_first_run())
+            self.assertTrue(cfg.is_auto_start())
+            saved = json.loads(cfg_path.read_text(encoding="utf-8"))
+            self.assertTrue(saved["auto_start"])
+            set_val.assert_called_once()
+
+    def test_existing_auto_start_false_is_preserved(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "config.json"
+            cfg_path.parent.mkdir(parents=True, exist_ok=True)
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "config_version": 3,
+                        "translation_provider": "groq",
+                        "auto_start": False,
+                        "hotkeys": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch("config.Config._resolve_config_path", return_value=str(cfg_path)), patch(
+                "winreg.OpenKey"
+            ) as open_key:
+                cfg = Config()
+
+            self.assertFalse(cfg.is_first_run())
+            self.assertFalse(cfg.is_auto_start())
+            open_key.assert_not_called()
+
+    def test_legacy_config_without_auto_start_key_defaults_on_without_registry(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "config.json"
+            cfg_path.parent.mkdir(parents=True, exist_ok=True)
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "config_version": 1,
+                        "translation_provider": "groq",
+                        "hotkeys": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with patch("config.Config._resolve_config_path", return_value=str(cfg_path)), patch(
+                "winreg.OpenKey"
+            ) as open_key:
+                cfg = Config()
+
+            self.assertFalse(cfg.is_first_run())
+            self.assertTrue(cfg.is_auto_start())
+            open_key.assert_not_called()
 
 
 class TestAutostartUtil(unittest.TestCase):

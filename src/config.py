@@ -413,10 +413,18 @@ class Config:
         self._was_created = False
         self._theme_listener = None
         self.data = self._load()
+        self._apply_first_run_autostart()
         self._migrate_legacy_providers()
         _retire_roaming_secrets_if_needed()
         if getattr(sys, "frozen", False) and not is_windows_autostart_launch():
             self.reset_provider_models_to_defaults()
+
+    @staticmethod
+    def _new_user_config_data() -> dict:
+        """Defaults for a brand-new config.json (autostart ON)."""
+        data = copy.deepcopy(Config.DEFAULT_CONFIG)
+        data["auto_start"] = True
+        return data
 
     def reset_provider_models_to_defaults(self):
         """Reset AI model names to defaults (manual packaged exe launch only)."""
@@ -519,7 +527,7 @@ class Config:
     def _load(self) -> dict:
         with self._lock:
             if not os.path.exists(self.config_path):
-                data = copy.deepcopy(self.DEFAULT_CONFIG)
+                data = self._new_user_config_data()
                 self._write(data)
                 self._was_created = True
                 self._pre_bump_config_version = CONFIG_VERSION_V3
@@ -533,14 +541,17 @@ class Config:
             except (json.JSONDecodeError, ValueError, IOError, OSError) as exc:
                 # Corrupt config file - preserve backup before resetting to defaults
                 self._backup_corrupt_config(exc)
-                data = copy.deepcopy(self.DEFAULT_CONFIG)
+                data = self._new_user_config_data()
                 self._write(data)
                 self._pre_bump_config_version = CONFIG_VERSION_V3
                 return data
 
+            auto_start_in_file = "auto_start" in data
             # Merge with defaults to fill in any missing keys
             merged = copy.deepcopy(self.DEFAULT_CONFIG)
             self._deep_merge(merged, data)
+            if not auto_start_in_file:
+                merged["auto_start"] = True
             if "config_version" not in data:
                 merged["config_version"] = 0
             try:
@@ -918,8 +929,15 @@ class Config:
             self.save()
 
     # --- Auto-start ---
+    def _apply_first_run_autostart(self) -> None:
+        """On first launch, persist Windows Run entry when autostart defaults to ON."""
+        if not self._was_created or not self.data.get("auto_start"):
+            return
+        if not self.set_auto_start(True):
+            logging.warning("First-run autostart registry update failed")
+
     def is_auto_start(self) -> bool:
-        return self.data.get('auto_start', False)
+        return bool(self.data.get("auto_start", False))
 
     def set_auto_start(self, enabled: bool) -> bool:
         try:

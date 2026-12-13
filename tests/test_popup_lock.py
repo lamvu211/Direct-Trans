@@ -277,7 +277,7 @@ class PopupLockTests(unittest.TestCase):
         label = popup._lock_label
         self.assertIsNotNone(switch)
         self.assertFalse(switch.isChecked())
-        self.assertEqual(label.text(), "Lock")
+        self.assertEqual(label.text(), "Lock Popup")
         self.assertNotIn("🔓", label.text())
         self.assertNotIn("🔒", label.text())
 
