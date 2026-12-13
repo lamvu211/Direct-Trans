@@ -712,6 +712,7 @@ class QtPopupWindow:
         self._outside_click_grace_until = 0.0
         self._in_size_move = False
         self._closing = False
+        self._replace_closing = False
         self._lock_btn: QPushButton | None = None
         self._generation_invalidator = None
 
@@ -761,6 +762,7 @@ class QtPopupWindow:
     ):
         self._ensure_app()
         self._closing = False
+        self._replace_closing = False
         self._error_message = None
         self._truncated = bool(truncated)
         self._popup_focus_engaged = False
@@ -1268,11 +1270,10 @@ class QtPopupWindow:
         else:
             self._provider_notice.hide()
 
-    def _sync_lock_button(self) -> None:
+    def _apply_lock_button_visual(self, enabled: bool) -> None:
         if not self._lock_btn:
             return
         t = self._t()
-        enabled = self.is_popup_lock_enabled()
         self._lock_btn.blockSignals(True)
         self._lock_btn.setChecked(enabled)
         icon = "🔒" if enabled else "🔓"
@@ -1280,15 +1281,19 @@ class QtPopupWindow:
         tip = t.get("lock_tip_on" if enabled else "lock_tip_off", "")
         self._lock_btn.setToolTip(tip)
         self._lock_btn.setAccessibleDescription(tip)
+        self._lock_btn.setProperty("lockActive", enabled)
         self._lock_btn.blockSignals(False)
         self._lock_btn.style().unpolish(self._lock_btn)
         self._lock_btn.style().polish(self._lock_btn)
         self._lock_btn.update()
 
+    def _sync_lock_button(self) -> None:
+        self._apply_lock_button_visual(self.is_popup_lock_enabled())
+
     def _on_lock_toggled(self, checked: bool) -> None:
+        self._apply_lock_button_visual(checked)
         if self.config:
             self.config.set_popup_lock_enabled(checked)
-        self._sync_lock_button()
         if not checked:
             fg = _current_foreground_hwnd()
             if fg and not self._should_keep_visible_for_foreground(fg):
@@ -1308,6 +1313,7 @@ class QtPopupWindow:
         """Lock ON: update the same popup for a new hotkey translation."""
         self.cancel_in_flight_work()
         self._closing = False
+        self._replace_closing = False
         self._error_message = None
         self._truncated = False
         self._popup_focus_engaged = False
@@ -1540,10 +1546,15 @@ class QtPopupWindow:
 
         import ctypes
 
+        self._replace_closing = True
+        lock_on = self.is_popup_lock_enabled()
         if self.window:
             self.window.hide()
+        if lock_on:
+            self.close(invalidate_async=True)
 
         target_hwnd = self.original_hwnd
+        close_after_paste = not lock_on
 
         def perform_paste():
             time.sleep(0.08)
@@ -1577,14 +1588,17 @@ class QtPopupWindow:
                 t = self._t()
 
                 def restore_and_error():
-                    if self.window:
+                    if self._replace_closing and lock_on:
+                        return
+                    if self.window and _is_qt_valid(self.window):
                         self.restore_visible()
                     self.show_error(f"{t['replace_error']} {e}")
 
                 run_on_main(restore_and_error)
                 return
 
-            run_on_main(self.close)
+            if close_after_paste:
+                run_on_main(self.close)
 
         threading.Thread(target=perform_paste, daemon=True).start()
 
@@ -1658,6 +1672,8 @@ class QtPopupWindow:
 
     def restore_visible(self) -> None:
         """Show hidden popup again (e.g. after failed Replace)."""
+        if getattr(self, "_replace_closing", False):
+            return
         if self.window is not None:
             self.window.show()
             self.window.raise_()

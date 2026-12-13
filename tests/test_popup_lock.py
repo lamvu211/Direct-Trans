@@ -268,6 +268,28 @@ class PopupLockTests(unittest.TestCase):
         self.assertGreaterEqual(fg.left(), avail.left())
         self.assertGreaterEqual(fg.top(), avail.top())
 
+    def test_lock_button_visual_updates_on_toggle(self):
+        popup = QtPopupWindow(config=self.config)
+        popup.show(translated_text="Hi", target_lang="EN", target_lang_code="en")
+        self.app.processEvents()
+        btn = popup._lock_btn
+        self.assertFalse(btn.isChecked())
+        self.assertIn("🔓", btn.text())
+
+        btn.setChecked(True)
+        btn.toggled.emit(True)
+        self.app.processEvents()
+        self.assertTrue(btn.isChecked())
+        self.assertIn("🔒", btn.text())
+        self.assertIn("lockActive", btn.dynamicPropertyNames())
+        self.assertTrue(btn.property("lockActive"))
+
+        btn.setChecked(False)
+        btn.toggled.emit(False)
+        self.app.processEvents()
+        self.assertIn("🔓", btn.text())
+        self.assertFalse(btn.property("lockActive"))
+
     def test_replace_closes_popup_when_lock_on(self):
         self.config.set_popup_lock_enabled(True)
         popup = QtPopupWindow(config=self.config)
@@ -288,6 +310,24 @@ class PopupLockTests(unittest.TestCase):
         self.app.processEvents()
         self.assertIsNone(popup.window)
         self.assertNotIn(popup, QtPopupWindow.open_popups)
+
+    def test_replace_does_not_restore_visible_when_lock_on(self):
+        self.config.set_popup_lock_enabled(True)
+        popup = QtPopupWindow(config=self.config)
+        popup.show(
+            translated_text="Hi",
+            target_lang="VI",
+            target_lang_code="vi",
+            original_hwnd=0x1000,
+            original_text="x",
+        )
+        self.app.processEvents()
+        popup.window.hide()
+        self.app.processEvents()
+        popup._replace_closing = True
+        popup.restore_visible()
+        self.app.processEvents()
+        self.assertFalse(popup.window.isVisible())
 
     @staticmethod
     def _run_sync(target):
