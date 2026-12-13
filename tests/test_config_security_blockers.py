@@ -275,5 +275,117 @@ class TestB5RoamingRetention(unittest.TestCase):
             self.assertFalse(roaming_dir.exists())
 
 
+class TestB64ToDpapiMigration(unittest.TestCase):
+    def test_b64_api_key_migrated_to_dpapi_on_load(self):
+        import base64
+
+        secret = "legacy-plain-key"
+        b64_stored = "b64:" + base64.b64encode(secret.encode("utf-8")).decode("ascii")
+        with unittest.mock.patch("config.Config._resolve_config_path") as resolve:
+            with unittest.mock.patch("config._retire_roaming_secrets_if_needed"):
+                td = Path(os.environ["TEMP"]) / "dt_sec_b64_migrate"
+                import shutil
+
+                shutil.rmtree(td, ignore_errors=True)
+                td.mkdir(parents=True)
+                cfg_path = td / "config.json"
+                cfg_path.write_text(
+                    json.dumps(
+                        {
+                            "config_version": CONFIG_VERSION_V3,
+                            "translation_provider": PROVIDER_GEMINI,
+                            "api_keys": {PROVIDER_GEMINI: b64_stored},
+                            "hotkeys": [],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                resolve.return_value = str(cfg_path)
+
+                fake_cipher = b"cipherv1"
+
+                class _FakeWin32:
+                    @staticmethod
+                    def CryptProtectData(data, *a, **k):
+                        return fake_cipher + data
+
+                    @staticmethod
+                    def CryptUnprotectData(data, *a, **k):
+                        return (None, data[len(fake_cipher) :])
+
+                with patch.dict(sys.modules, {"win32crypt": _FakeWin32}):
+                    cfg = Config()
+                    stored = cfg.data["api_keys"].get(PROVIDER_GEMINI, "")
+                    self.assertTrue(stored.startswith("dpapi:"))
+                    self.assertEqual(cfg.get_api_key(PROVIDER_GEMINI), secret)
+
+    def test_b64_key_kept_when_dpapi_unavailable(self):
+        import base64
+
+        secret = "legacy-plain-key"
+        b64_stored = "b64:" + base64.b64encode(secret.encode("utf-8")).decode("ascii")
+        with unittest.mock.patch("config.Config._resolve_config_path") as resolve:
+            with unittest.mock.patch("config._retire_roaming_secrets_if_needed"):
+                td = Path(os.environ["TEMP"]) / "dt_sec_b64_keep"
+                import shutil
+
+                shutil.rmtree(td, ignore_errors=True)
+                td.mkdir(parents=True)
+                cfg_path = td / "config.json"
+                cfg_path.write_text(
+                    json.dumps(
+                        {
+                            "config_version": CONFIG_VERSION_V3,
+                            "api_keys": {PROVIDER_GEMINI: b64_stored},
+                            "hotkeys": [],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                resolve.return_value = str(cfg_path)
+                with patch.dict(sys.modules, {"win32crypt": None}):
+                    cfg = Config()
+                self.assertEqual(cfg.data["api_keys"].get(PROVIDER_GEMINI), b64_stored)
+                self.assertEqual(cfg.get_api_key(PROVIDER_GEMINI), secret)
+
+
+class TestCohereModelConfig(unittest.TestCase):
+    def test_cohere_model_save_reload(self):
+        from constants import COHERE_TRANSLATE_MODEL, PROVIDER_COHERE
+
+        with unittest.mock.patch("config.Config._resolve_config_path") as resolve:
+            with unittest.mock.patch("config._retire_roaming_secrets_if_needed"):
+                with unittest.mock.patch.object(
+                    Config, "_encrypt_key", side_effect=lambda plain: f"enc:{plain}"
+                ):
+                    td = Path(os.environ["TEMP"]) / "dt_sec_cohere_model"
+                    import shutil
+
+                    shutil.rmtree(td, ignore_errors=True)
+                    td.mkdir(parents=True)
+                    cfg_path = td / "config.json"
+                    cfg_path.write_text(
+                        json.dumps(
+                            {
+                                "config_version": CONFIG_VERSION_V3,
+                                "translation_provider": PROVIDER_GEMINI,
+                                "hotkeys": [],
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    resolve.return_value = str(cfg_path)
+                    cfg = Config()
+                    cfg.set_provider_model(PROVIDER_COHERE, COHERE_TRANSLATE_MODEL)
+                    cfg.save()
+                    cfg2 = Config()
+                    self.assertEqual(
+                        cfg2.get_provider_model(PROVIDER_COHERE), COHERE_TRANSLATE_MODEL
+                    )
+                    self.assertEqual(
+                        cfg2.data["models"].get(PROVIDER_COHERE), COHERE_TRANSLATE_MODEL
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()

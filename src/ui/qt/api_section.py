@@ -25,7 +25,8 @@ from PySide6.QtWidgets import (
 
 from constants import PROVIDER_GOOGLE_FREE
 from provider_catalog import list_remote_models
-from provider_registry import all_provider_specs, get_provider_spec
+from provider_registry import all_provider_specs, fixed_model_choices, get_provider_spec
+from secrets_util import format_exception_for_log
 from ui.i18n import TRANSLATIONS
 from ui.qt.dispatch import run_on_main, schedule_ms
 from ui.qt.widgets import (
@@ -284,7 +285,17 @@ class ApiSection(QWidget):
         model_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         apply_control_height(model_combo)
         current = self._config_model(provider)
-        model_combo.addItem(str(current))
+        spec = get_provider_spec(provider)
+        if spec and spec.models_list_strategy == "fixed_list":
+            choices = list(fixed_model_choices(spec))
+            if choices:
+                model_combo.addItems(choices)
+                pick = current if current in choices else choices[0]
+                model_combo.setCurrentText(pick)
+            else:
+                model_combo.addItem(str(current))
+        else:
+            model_combo.addItem(str(current))
         model_combo.setEditable(False)
         g.addWidget(model_combo, 0, _FIELD_COL, 1, _FIELD_SPAN)
         self._model_combos[provider] = model_combo
@@ -440,7 +451,7 @@ class ApiSection(QWidget):
         ]
         spec = get_provider_spec(provider)
         if spec and spec.models_list_strategy == "fixed_list":
-            return model_name == spec.default_model
+            return model_name in fixed_model_choices(spec)
         whitelist = ["gemini", "gemma", "llama", "mistral", "mixtral", "qwen", "deepseek", "gpt", "nemotron", "nvidia"]
         clutter = ["preview", "experimental", "001", "002", "customtools"]
         if not any(wl in name_lower for wl in whitelist):
@@ -540,7 +551,7 @@ class ApiSection(QWidget):
             except Exception as e:
                 if run_id != self._test_generation:
                     return
-                logging.warning("API key test failed for %s: %s", provider, e)
+                logging.warning("API key test failed for %s: %s", provider, format_exception_for_log(e))
                 run_on_main(lambda err=e: _fail_ui(err))
 
         threading.Thread(target=run_test, daemon=True, name="api-test").start()

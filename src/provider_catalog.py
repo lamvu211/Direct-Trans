@@ -7,7 +7,7 @@ import logging
 import requests
 
 from constants import PROVIDER_GEMINI
-from provider_registry import ProviderSpec, get_provider_spec
+from provider_registry import ProviderSpec, fixed_model_choices, get_provider_spec
 
 logger = logging.getLogger(__name__)
 
@@ -17,13 +17,11 @@ def list_remote_models(provider_id: str, api_key: str, *, timeout: float = 10) -
     if not spec:
         return []
     if spec.models_list_strategy == "fixed_list":
-        return [spec.default_model] if spec.default_model else []
+        return list(fixed_model_choices(spec))
     if not api_key:
         return []
     if spec.adapter_family == "gemini_native":
         return _gemini_models(api_key, timeout=timeout)
-    if spec.adapter_family == "cohere_v2":
-        return [spec.default_model] if spec.default_model else []
     if spec.adapter_family == "openai_chat":
         return _openai_compatible_models(spec, api_key, timeout=timeout)
     return []

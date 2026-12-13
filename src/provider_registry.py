@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from constants import (
     COHERE_DEFAULT_MODEL,
+    COHERE_MODEL_CHOICES,
     DEFAULT_GEMINI_MODEL,
     DEEPSEEK_DEFAULT_MODEL,
     PROVIDER_COHERE,
@@ -136,3 +137,12 @@ def providers_needing_api_key() -> tuple[str, ...]:
 def user_visible_repr(spec: ProviderSpec) -> str:
     """Repr safe for UI tests — must not contain endpoint host."""
     return f"ProviderSpec(id={spec.id!r}, display_name={spec.display_name!r})"
+
+
+def fixed_model_choices(spec: ProviderSpec) -> tuple[str, ...]:
+    """Models offered in Settings when models_list_strategy is fixed_list."""
+    if spec.id == PROVIDER_COHERE:
+        return COHERE_MODEL_CHOICES
+    if spec.models_list_strategy == "fixed_list" and spec.default_model:
+        return (spec.default_model,)
+    return ()

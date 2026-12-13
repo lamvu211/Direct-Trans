@@ -413,6 +413,7 @@ class Config:
         self._was_created = False
         self._theme_listener = None
         self.data = self._load()
+        self._migrate_legacy_b64_api_keys()
         self._apply_first_run_autostart()
         self._migrate_legacy_providers()
         _retire_roaming_secrets_if_needed()
@@ -690,10 +691,15 @@ class Config:
             return ""
         if stored.startswith(self._FALLBACK_B64_PREFIX):
             try:
-                raw = stored[len(self._FALLBACK_B64_PREFIX):]
-                return base64.b64decode(raw.encode('ascii')).decode('utf-8')
+                raw = stored[len(self._FALLBACK_B64_PREFIX) :]
+                return base64.b64decode(raw.encode("ascii")).decode("utf-8")
             except Exception as e:
-                logging.warning("Decode fallback API key failed: %s", e)
+                from secrets_util import format_exception_for_log
+
+                logging.warning(
+                    "Decode fallback API key failed: %s",
+                    format_exception_for_log(e),
+                )
                 return ""
         cipher_hex = (
             stored[len(self._DPAPI_PREFIX):]
@@ -708,11 +714,53 @@ class Config:
             )
             return decrypted_bytes.decode('utf-8')
         except Exception as e:
+            from secrets_util import format_exception_for_log
+
             logging.warning(
                 "Decrypt API key failed: %s. Key might be corrupted or from a different user context.",
-                e,
+                format_exception_for_log(e),
             )
             return ""
+
+    def _migrate_legacy_b64_api_keys(self) -> None:
+        """On load, re-encrypt legacy b64: stored keys with DPAPI when available."""
+        keys = self.data.get("api_keys")
+        if not isinstance(keys, dict):
+            return
+        pending: list[tuple[str, str, str]] = []
+        for provider_id, stored in list(keys.items()):
+            if not isinstance(stored, str) or not stored.startswith(self._FALLBACK_B64_PREFIX):
+                continue
+            plain = self._decrypt_key(stored)
+            if not plain:
+                continue
+            try:
+                upgraded = self._encrypt_key(plain)
+            except ConfigEncryptionError as exc:
+                logging.warning(
+                    "DPAPI unavailable; keeping legacy b64 API key for provider %s (%s).",
+                    provider_id,
+                    exc,
+                )
+                continue
+            pending.append((provider_id, stored, upgraded))
+        if not pending:
+            return
+        for provider_id, _old, upgraded in pending:
+            keys[provider_id] = upgraded
+            logging.info(
+                "Migrated legacy b64 API key to DPAPI for provider %s.",
+                provider_id,
+            )
+        try:
+            self.save()
+        except Exception as exc:
+            logging.warning(
+                "Failed to persist DPAPI migration for legacy b64 keys: %s",
+                exc,
+            )
+            for provider_id, original, _upgraded in pending:
+                keys[provider_id] = original
 
     # --- UI ---
     def set_ui_language(self, code: str) -> None:

@@ -208,6 +208,25 @@ class TestProviderE2EContract(unittest.TestCase):
         self.assertTrue((parsed.text or "").strip())
         session.post.assert_called()
 
+    @patch("translator.requests.Session")
+    def test_cohere_translate_model_mock(self, mock_cls):
+        session = _mock_session(mock_cls)
+        _mock_json_200(session, _COHERE_OK)
+        from constants import COHERE_TRANSLATE_MODEL
+
+        out = build_translation_backends()[PROVIDER_COHERE].translate(
+            "Hi",
+            "Vietnamese",
+            "vi",
+            api_key="k",
+            model=COHERE_TRANSLATE_MODEL,
+        )
+        self.assertEqual(out.text, "Xin chào")
+        payload = session.post.call_args[1]["json"]
+        self.assertEqual(payload.get("model"), COHERE_TRANSLATE_MODEL)
+        self.assertNotIn("thinking", payload)
+
+
 
 if __name__ == "__main__":
     unittest.main()

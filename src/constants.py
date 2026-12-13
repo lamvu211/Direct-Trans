@@ -39,6 +39,8 @@ ALL_PROVIDERS = tuple(p.value for p in Provider)
 
 DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"
 COHERE_DEFAULT_MODEL = "command-a-03-2025"
+COHERE_TRANSLATE_MODEL = "command-a-translate-08-2025"
+COHERE_MODEL_CHOICES = (COHERE_DEFAULT_MODEL, COHERE_TRANSLATE_MODEL)
 DEEPSEEK_DEFAULT_MODEL = "deepseek-flash"
 WINDOWS_AUTOSTART_ARG = "--windows-autostart"
 NVIDIA_CHAT_COMPLETIONS_URL = "https://integrate.api.nvidia.com/v1/chat/completions"

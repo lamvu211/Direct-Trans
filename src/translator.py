@@ -8,6 +8,7 @@ import weakref
 import urllib.parse
 import requests
 import logging
+from secrets_util import scrub_secrets, format_exception_for_log
 import urllib3.util
 from requests.adapters import HTTPAdapter
 from abc import ABC, abstractmethod
@@ -72,16 +73,8 @@ def _http_error_code(status_code: int) -> str:
     return "HTTP_OTHER"
 
 
-_SENSITIVE_URL_RE = re.compile(r"([?&]key=)[^&\s\"']+", re.IGNORECASE)
-_BEARER_RE = re.compile(r"(Bearer\s+)[^\s\"']+", re.IGNORECASE)
-
-
 def _sanitize_error_message(message: str) -> str:
-    if not message:
-        return message
-    message = _SENSITIVE_URL_RE.sub(r"\1***", message)
-    message = _BEARER_RE.sub(r"\1***", message)
-    return message
+    return scrub_secrets(message)
 
 
 _REDACTED_THINKING_TAG = "redacted_thinking"
@@ -899,7 +892,7 @@ class TranslationManager:
             logging.info("Provider '%s' succeeded.", provider)
             return out
         except Exception as e:
-            logging.warning("Provider '%s' failed: %s", provider, e)
+            logging.warning("Provider '%s' failed: %s", provider, format_exception_for_log(e))
             raise
 
     def translate_with_provider(

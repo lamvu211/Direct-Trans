@@ -67,6 +67,17 @@ class TestProviderRegistry(unittest.TestCase):
             self.assertIn(spec.id, backends)
             self.assertIsNotNone(backends[spec.id])
 
+    def test_cohere_fixed_model_list_includes_translate(self):
+        from constants import COHERE_DEFAULT_MODEL, COHERE_TRANSLATE_MODEL
+        from provider_registry import fixed_model_choices
+
+        spec = get_provider_spec(PROVIDER_COHERE)
+        assert spec is not None
+        choices = fixed_model_choices(spec)
+        self.assertEqual(choices[0], COHERE_DEFAULT_MODEL)
+        self.assertIn(COHERE_TRANSLATE_MODEL, choices)
+        self.assertEqual(len(choices), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
