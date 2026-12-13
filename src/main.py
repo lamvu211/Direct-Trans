@@ -695,10 +695,10 @@ class DirectTransApp:
         msgs = TRANSLATIONS.get(ui_lang, TRANSLATIONS['en'])
 
         import win32gui
+        from win32_user32_hwnd import normalize_hwnd
+
         try:
-            original_hwnd = win32gui.GetForegroundWindow()
-            if original_hwnd:
-                original_hwnd = int(original_hwnd) & 0xFFFFFFFF
+            original_hwnd = normalize_hwnd(win32gui.GetForegroundWindow())
         except Exception:
             original_hwnd = None
 

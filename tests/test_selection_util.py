@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
 from clipboard_util import ClipboardUtil
+from win32_user32_hwnd import normalize_hwnd
 from selection_util import (
     GUITHREADINFO,
     _foreground_focus_hwnd,
@@ -19,6 +20,11 @@ from selection_util import (
 
 
 class TestSelectionUtil(unittest.TestCase):
+    def test_normalize_hwnd_keeps_full_width_handle(self):
+        high = 0xFFFFFFFF80000000
+        self.assertEqual(normalize_hwnd(high), high)
+        self.assertNotEqual(normalize_hwnd(high), high & 0xFFFFFFFF)
+
     def test_get_window_thread_process_id_high_hwnd_no_overflow(self):
         pid = wintypes.DWORD(0)
         try:

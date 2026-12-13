@@ -11,6 +11,7 @@ import win32api
 import logging
 import ctypes
 
+from win32_clipboard_alloc import set_clipboard_data_owned
 
 CF_RTF = win32clipboard.RegisterClipboardFormat("Rich Text Format")
 
@@ -571,6 +572,60 @@ class ClipboardUtil:
     _SAFE_FORMATS = (win32con.CF_UNICODETEXT, win32con.CF_TEXT, win32con.CF_OEMTEXT)
 
     @staticmethod
+    def _isolate_clipboard_payload(fmt: int, data) -> str | bytes | None:
+        """Deep-copy clipboard bytes/strings so backup payloads never alias Win32 memory."""
+        if fmt == win32con.CF_UNICODETEXT:
+            if not isinstance(data, str):
+                return None
+            return data.replace("\x00", "")
+        if fmt in (win32con.CF_TEXT, win32con.CF_OEMTEXT):
+            if isinstance(data, bytes):
+                return bytes(data)
+            if isinstance(data, str):
+                return data.encode("mbcs", errors="replace")
+            return None
+        if fmt == CF_RTF and isinstance(data, bytes):
+            return bytes(data)
+        if isinstance(data, (str, bytes)):
+            return data
+        return None
+
+    @staticmethod
+    def _clipboard_write_payload(fmt: int, data: str | bytes) -> bytes:
+        """Build an exact-sized byte buffer for SetClipboardData (null-terminated where required)."""
+        if fmt == win32con.CF_UNICODETEXT:
+            if not isinstance(data, str):
+                raise TypeError("CF_UNICODETEXT requires str")
+            text = data.replace("\x00", "")
+            return (text + "\x00").encode("utf-16-le")
+        if fmt == CF_RTF:
+            if not isinstance(data, bytes):
+                raise TypeError("CF_RTF requires bytes")
+            raw = ClipboardUtil._ensure_cf_rtf_nul(data)
+            return raw
+        if fmt in (win32con.CF_TEXT, win32con.CF_OEMTEXT):
+            if isinstance(data, str):
+                raw = data.replace("\x00", "").encode("mbcs", errors="replace")
+            elif isinstance(data, bytes):
+                raw = bytes(data).rstrip(b"\x00")
+            else:
+                raise TypeError("CF_TEXT/OEMTEXT require str or bytes")
+            return raw + b"\x00"
+        raise ValueError(f"unsupported clipboard format {fmt}")
+
+    @staticmethod
+    def _slim_clipboard_backup(data_dict: dict) -> dict:
+        """Prefer Unicode for backup/restore; avoid multi-format heap issues in browsers."""
+        if win32con.CF_UNICODETEXT in data_dict:
+            out = {
+                win32con.CF_UNICODETEXT: data_dict[win32con.CF_UNICODETEXT],
+            }
+            if CF_RTF in data_dict:
+                out[CF_RTF] = data_dict[CF_RTF]
+            return out
+        return dict(data_dict)
+
+    @staticmethod
     def _is_safe_clipboard_format(fmt: int, data: any) -> bool:
         """Strict whitelist: only standard plain text and RTF bytes. Reject all OLE, COM handles, or custom formats."""
         if not isinstance(data, (str, bytes)):
@@ -612,8 +667,11 @@ class ClipboardUtil:
                     continue
                 try:
                     data = win32clipboard.GetClipboardData(fmt)
-                    if ClipboardUtil._is_safe_clipboard_format(fmt, data):
-                        data_dict[fmt] = data
+                    if not ClipboardUtil._is_safe_clipboard_format(fmt, data):
+                        continue
+                    isolated = ClipboardUtil._isolate_clipboard_payload(fmt, data)
+                    if isolated is not None:
+                        data_dict[fmt] = isolated
                 except Exception:
                     pass
         except Exception as e:
@@ -625,7 +683,10 @@ class ClipboardUtil:
                 except Exception:
                     pass
             
-        return data_dict, {"excel": excel, "read_failed": False}
+        return ClipboardUtil._slim_clipboard_backup(data_dict), {
+            "excel": excel,
+            "read_failed": False,
+        }
 
     @staticmethod
     def _ensure_cf_rtf_nul(data: bytes) -> bytes:
@@ -653,12 +714,15 @@ class ClipboardUtil:
             for fmt, data in data_dict.items():
                 if not isinstance(data, (str, bytes)):
                     continue
-                if fmt == CF_RTF and isinstance(data, bytes):
-                    data = ClipboardUtil._ensure_cf_rtf_nul(data)
                 try:
-                    win32clipboard.SetClipboardData(fmt, data)
+                    payload = ClipboardUtil._clipboard_write_payload(fmt, data)
+                    set_clipboard_data_owned(fmt, payload)
                 except Exception:
-                    pass
+                    logging.debug(
+                        "Skipped clipboard format %s during write",
+                        fmt,
+                        exc_info=True,
+                    )
         except Exception as e:
             logging.warning(f"Error setting clipboard data: {e}")
         finally:

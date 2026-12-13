@@ -79,15 +79,31 @@ class TestClipboardReadFailure(unittest.TestCase):
         self.assertTrue(hints.get("read_failed"))
 
     @patch("clipboard_util.win32clipboard.CloseClipboard")
-    @patch("clipboard_util.win32clipboard.SetClipboardData")
+    @patch("clipboard_util.set_clipboard_data_owned")
     @patch("clipboard_util.win32clipboard.EmptyClipboard")
     @patch("clipboard_util.win32clipboard.OpenClipboard")
-    def test_write_rtf_appends_nul(self, _open, empty, set_data, _close):
+    def test_write_rtf_appends_nul(self, _open, empty, set_owned, _close):
         raw = b"{\\rtf1 test}"
         ClipboardUtil._write_clipboard({CF_RTF: raw})
         empty.assert_called_once()
-        args = set_data.call_args[0]
-        self.assertEqual(args[1], raw + b"\x00")
+        fmt, payload = set_owned.call_args[0]
+        self.assertEqual(fmt, CF_RTF)
+        self.assertEqual(payload, raw + b"\x00")
+
+    def test_unicode_payload_size_includes_terminator(self):
+        text = "Facebook选中文本"
+        payload = ClipboardUtil._clipboard_write_payload(win32con.CF_UNICODETEXT, text)
+        self.assertEqual(len(payload), (len(text) + 1) * 2)
+        self.assertTrue(payload.endswith(b"\x00\x00"))
+
+    def test_slim_backup_drops_ansi_when_unicode_present(self):
+        data = {
+            win32con.CF_UNICODETEXT: "hello",
+            win32con.CF_TEXT: b"hello",
+        }
+        slim = ClipboardUtil._slim_clipboard_backup(data)
+        self.assertIn(win32con.CF_UNICODETEXT, slim)
+        self.assertNotIn(win32con.CF_TEXT, slim)
 
     @patch("clipboard_util.ClipboardUtil._write_clipboard")
     @patch("input_util.send_ctrl_v_keybd")

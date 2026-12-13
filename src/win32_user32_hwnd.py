@@ -28,3 +28,16 @@ def ensure_user32_hwnd_signatures() -> None:
     u.SetFocus.argtypes = [wintypes.HWND]
     u.SetFocus.restype = wintypes.HWND
     _APPLIED = True
+
+
+def normalize_hwnd(hwnd) -> int | None:
+    """Return a full-width HWND int for Win64 (never truncate to 32 bits)."""
+    if hwnd is None:
+        return None
+    try:
+        value = int(hwnd)
+    except (TypeError, ValueError):
+        return None
+    if value == 0:
+        return None
+    return value & 0xFFFFFFFFFFFFFFFF

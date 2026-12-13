@@ -486,6 +486,22 @@ def _start_foreground_watch() -> None:
     _click_poll_timer.start()
 
 
+def _schedule_stop_foreground_watch() -> None:
+    """Defer hook teardown so WH_MOUSE_LL / WinEvent callbacks can finish safely."""
+    if _any_popup_visible():
+        return
+    app = QApplication.instance()
+    if app is None:
+        _stop_foreground_watch()
+        return
+
+    def _maybe_stop() -> None:
+        if not _any_popup_visible():
+            _stop_foreground_watch()
+
+    QTimer.singleShot(0, _maybe_stop)
+
+
 def _stop_foreground_watch() -> None:
     global _foreground_watch_timer, _win_event_hook_handle, _mouse_hook_handle, _click_poll_timer
     if _foreground_watch_timer is not None:
@@ -1628,8 +1644,7 @@ class QtPopupWindow:
                 self.window.hide()
             except Exception:
                 pass
-        if not _any_popup_visible():
-            _stop_foreground_watch()
+        _schedule_stop_foreground_watch()
 
     def close(self, *, invalidate_async: bool = True):
         if self._closing:
@@ -1674,8 +1689,7 @@ class QtPopupWindow:
                         win.deleteLater()
                 except Exception:
                     pass
-            if not QtPopupWindow.open_popups:
-                _stop_foreground_watch()
+            _schedule_stop_foreground_watch()
         finally:
             self._closing = False
 
