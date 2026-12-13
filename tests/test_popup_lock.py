@@ -268,6 +268,31 @@ class PopupLockTests(unittest.TestCase):
         self.assertGreaterEqual(fg.left(), avail.left())
         self.assertGreaterEqual(fg.top(), avail.top())
 
+    def test_lock_switch_visual_updates_on_toggle(self):
+        self.config.data["ui_language"] = "en"
+        popup = QtPopupWindow(config=self.config)
+        popup.show(translated_text="Hi", target_lang="EN", target_lang_code="en")
+        self.app.processEvents()
+        switch = popup._lock_switch
+        label = popup._lock_label
+        self.assertIsNotNone(switch)
+        self.assertFalse(switch.isChecked())
+        self.assertEqual(label.text(), "Lock")
+        self.assertNotIn("🔓", label.text())
+        self.assertNotIn("🔒", label.text())
+
+        switch.setChecked(True)
+        switch.toggled.emit(True)
+        self.app.processEvents()
+        self.assertTrue(switch.isChecked())
+        self.assertTrue(switch.property("lockActive"))
+        self.assertIn("lockActive", switch.dynamicPropertyNames())
+
+        switch.setChecked(False)
+        switch.toggled.emit(False)
+        self.app.processEvents()
+        self.assertFalse(switch.property("lockActive"))
+
     def test_replace_closes_popup_when_lock_on(self):
         self.config.set_popup_lock_enabled(True)
         popup = QtPopupWindow(config=self.config)

@@ -14,6 +14,7 @@ import shiboken6
 from PySide6.QtCore import QEvent, Qt, QTimer, QPoint
 from PySide6.QtGui import QCursor, QFont, QGuiApplication, QIcon, QColor, QIntValidator, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QApplication,
     QFrame,
@@ -712,7 +713,8 @@ class QtPopupWindow:
         self._outside_click_grace_until = 0.0
         self._in_size_move = False
         self._closing = False
-        self._lock_btn: QPushButton | None = None
+        self._lock_label: QLabel | None = None
+        self._lock_switch: QCheckBox | None = None
         self._generation_invalidator = None
 
     def set_generation_invalidator(self, callback) -> None:
@@ -859,14 +861,21 @@ class QtPopupWindow:
         header.addWidget(self.provider_combo, 0, Qt.AlignmentFlag.AlignVCenter)
         header.addSpacing(6)
 
-        self._lock_btn = QPushButton()
-        self._lock_btn.setObjectName("lockBtn")
-        self._lock_btn.setCheckable(True)
-        self._lock_btn.setFixedHeight(24)
-        self._lock_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._lock_btn.toggled.connect(self._on_lock_toggled)
+        lock_row = QWidget()
+        lock_row.setObjectName("lockControl")
+        lock_row_layout = QHBoxLayout(lock_row)
+        lock_row_layout.setContentsMargins(0, 0, 0, 0)
+        lock_row_layout.setSpacing(6)
+        self._lock_label = QLabel(t.get("lock_btn", "Lock"))
+        self._lock_label.setObjectName("lockLabel")
+        self._lock_switch = QCheckBox()
+        self._lock_switch.setObjectName("popupLockSwitch")
+        self._lock_switch.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._lock_switch.toggled.connect(self._on_lock_toggled)
+        lock_row_layout.addWidget(self._lock_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        lock_row_layout.addWidget(self._lock_switch, 0, Qt.AlignmentFlag.AlignVCenter)
         self._sync_lock_button()
-        header.addWidget(self._lock_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(lock_row, 0, Qt.AlignmentFlag.AlignVCenter)
 
         header.addStretch(1)
 
@@ -1268,27 +1277,31 @@ class QtPopupWindow:
         else:
             self._provider_notice.hide()
 
-    def _sync_lock_button(self) -> None:
-        if not self._lock_btn:
+    def _apply_lock_switch_visual(self, enabled: bool) -> None:
+        if not self._lock_switch:
             return
         t = self._t()
-        enabled = self.is_popup_lock_enabled()
-        self._lock_btn.blockSignals(True)
-        self._lock_btn.setChecked(enabled)
-        icon = "🔒" if enabled else "🔓"
-        self._lock_btn.setText(f"{icon} {t.get('lock_btn', 'Lock')}")
+        self._lock_switch.blockSignals(True)
+        self._lock_switch.setChecked(enabled)
         tip = t.get("lock_tip_on" if enabled else "lock_tip_off", "")
-        self._lock_btn.setToolTip(tip)
-        self._lock_btn.setAccessibleDescription(tip)
-        self._lock_btn.blockSignals(False)
-        self._lock_btn.style().unpolish(self._lock_btn)
-        self._lock_btn.style().polish(self._lock_btn)
-        self._lock_btn.update()
+        if self._lock_label:
+            self._lock_label.setToolTip(tip)
+        self._lock_switch.setToolTip(tip)
+        self._lock_switch.setAccessibleName(t.get("lock_btn", "Lock"))
+        self._lock_switch.setAccessibleDescription(tip)
+        self._lock_switch.setProperty("lockActive", enabled)
+        self._lock_switch.blockSignals(False)
+        self._lock_switch.style().unpolish(self._lock_switch)
+        self._lock_switch.style().polish(self._lock_switch)
+        self._lock_switch.update()
+
+    def _sync_lock_button(self) -> None:
+        self._apply_lock_switch_visual(self.is_popup_lock_enabled())
 
     def _on_lock_toggled(self, checked: bool) -> None:
+        self._apply_lock_switch_visual(checked)
         if self.config:
             self.config.set_popup_lock_enabled(checked)
-        self._sync_lock_button()
         if not checked:
             fg = _current_foreground_hwnd()
             if fg and not self._should_keep_visible_for_foreground(fg):
@@ -1638,7 +1651,8 @@ class QtPopupWindow:
             self.copy_btn = None
             self.replace_btn = None
             self.provider_combo = None
-            self._lock_btn = None
+            self._lock_label = None
+            self._lock_switch = None
             win = self.window
             self.window = None
             if _is_qt_valid(win):
