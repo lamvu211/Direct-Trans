@@ -286,58 +286,82 @@
 <body>
 <div class="shell">
     <nav class="toc" aria-label="Mục lục">
-        <div class="toc-brand">DirectTrans<small>Hướng dẫn người dùng</small></div>
+        <div class="toc-brand">DirectTrans<small>Hướng dẫn người dùng v3.x</small></div>
         <a href="#bat-dau">1. Bắt đầu</a>
-        <a href="#cai-dat">2. Cài đặt exe</a>
+        <a href="#cai-dat">2. Cài đặt</a>
+        <a href="#cai-dat-portable" class="sub">Bản portable</a>
+        <a href="#settings">3. Lần chạy đầu &amp; API</a>
         <a href="#api-key" class="sub">Lấy API key</a>
-        <a href="#settings">3. Cài đặt trong Settings</a>
-        <a href="#settings-api" class="sub">API &amp; model</a>
         <a href="#hotkeys">4. Phím tắt</a>
-        <a href="#popup">5. Popup dịch</a>
-        <a href="#tuy-chon">6. Tùy chọn &amp; khay</a>
-        <a href="#su-co">7. Xử lý sự cố</a>
+        <a href="#popup">5. Popup &amp; Lock</a>
+        <a href="#cap-nhat">6. Cập nhật</a>
+        <a href="#go-cai">7. Gỡ cài đặt</a>
+        <a href="#su-co">8. Xử lý sự cố</a>
     </nav>
 
     <main>
         <h1>Hướng dẫn sử dụng DirectTrans</h1>
-        <p class="lead">Tài liệu offline — mở từ nút <strong>User manual</strong> trong Cài đặt. Ảnh minh họa: di chuột để thấy kính lúp, <strong>bấm để xem kích thước gốc</strong> (<kbd>Esc</kbd> để đóng).</p>
+        <p class="lead">Tài liệu offline (v3.x) — mở từ nút <strong>User manual</strong> trong Cài đặt. Ảnh minh họa: di chuột để thấy kính lúp, <strong>bấm để xem kích thước gốc</strong> (<kbd>Esc</kbd> để đóng).</p>
 
         <h2 id="bat-dau">1. Bắt đầu</h2>
         <p>DirectTrans chạy nền trên <strong>khay hệ thống</strong>. Luồng làm việc chuẩn:</p>
         <ol class="steps">
             <li>Bôi chọn văn bản trong ứng dụng bất kỳ (trình duyệt, Word, Teams, …).</li>
             <li>Nhấn <strong>phím tắt toàn hệ thống</strong> đã cấu hình.</li>
-            <li><strong>Popup</strong> — xem bản dịch, Copy hoặc Replace. <strong>Replace</strong> (hotkey) — thay trực tiếp, không mở popup.</li>
+            <li><strong>Popup</strong> — xem bản dịch, Copy hoặc Replace. <strong>Replace</strong> (chế độ phím tắt) — thay trực tiếp, không mở popup.</li>
         </ol>
         <div class="grid2">
             <div class="card">
-                <strong>Nguồn dịch</strong>
-                Google Free (không key), Gemini, Groq, NVIDIA NIM. Chọn provider chính trong Settings hoặc trên popup dịch; nếu lỗi mạng/hạn mức, app tự thử nguồn dự phòng theo thứ tự cố định.
+                <strong>Nguồn dịch (5 provider)</strong>
+                Mặc định <strong>Gemini</strong>. Các lựa chọn: Gemini, GroqCloud, Cohere, Deepseek (paid), Google Free (không key). Chọn trong Settings hoặc trên popup dịch.
             </div>
             <div class="card">
                 <strong>Ngôn ngữ giao diện</strong>
                 Tiếng Việt, English, 한국어, 中文, 日本語 — đổi ở header Settings; nhãn và font UI cập nhật ngay.
             </div>
         </div>
+        <p>Mở lại Cài đặt: <strong>double-click</strong> icon khay hoặc chuột phải → Cài đặt. Chạy bản mới khi app còn mở: instance cũ được <strong>tắt</strong> (một instance).</p>
 
-        <h2 id="cai-dat">2. Cài đặt file exe</h2>
+        <h2 id="cai-dat">2. Cài đặt</h2>
+        <h3>Cách khuyến nghị: trình cài Windows</h3>
+        <ol class="steps">
+            <li>Tải <code>DirectTrans-Setup_v*.exe</code> từ <a href="https://github.com/lamvu211/Direct-Trans/releases" target="_blank" rel="noopener">Releases</a>.</li>
+            <li>Chạy trình cài — <strong>không cần quyền Administrator</strong> (cài theo tài khoản Windows hiện tại).</li>
+            <li>Thư mục mặc định: <code>%LOCALAPPDATA%\Programs\DirectTrans</code> (ví dụ <code>C:\Users\&lt;Tên&gt;\AppData\Local\Programs\DirectTrans</code>).</li>
+            <li>Ở bước kết thúc, ô <strong>Launch DirectTrans</strong> thường <strong>đã được tick sẵn</strong>.</li>
+            <li>Start Menu: <strong>DirectTrans</strong>, <strong>Uninstall DirectTrans</strong>. Icon Desktop là tùy chọn.</li>
+        </ol>
+        <p class="note"><strong>Cấu hình và log (v3):</strong> không nằm cạnh file exe.</p>
         <ul>
-            <li>Giải nén hoặc copy <code>DirectTrans_v*.exe</code> vào thư mục cố định; chạy file exe.</li>
-            <li>Lần đầu: cửa sổ <strong>Cài đặt</strong> mở tự động — cấu hình API (nếu cần) và phím tắt.</li>
-            <li><code>config.json</code> và <code>directtrans.log</code> nằm <strong>cùng thư mục với exe</strong>.</li>
-            <li>Mở lại Settings: <strong>double-click</strong> icon khay hoặc chuột phải → Cài đặt.</li>
-            <li>Chạy exe mới khi bản cũ còn mở: bản cũ được <strong>tắt</strong> để bản mới tiếp quản (một instance).</li>
+            <li>Cấu hình: <code>%LOCALAPPDATA%\DirectTrans\config.json</code> (API key mã hóa <strong>DPAPI</strong> trên Windows).</li>
+            <li>Log: <code>%LOCALAPPDATA%\DirectTrans\logs\directtrans.log</code></li>
         </ul>
+        <p>Nâng cấp từ v2 (config cạnh exe hoặc <code>%APPDATA%\DirectTrans\</code>): app <strong>tự chuyển</strong> sang LocalAppData, giữ key đã mã hóa (có file backup).</p>
+
+        <h3 id="cai-dat-portable">Bản portable (<code>DirectTrans_v*.exe</code>)</h3>
+        <p>Chạy exe trong thư mục bạn chọn, không qua trình cài. Cấu hình và log <strong>vẫn ở</strong> <code>%LOCALAPPDATA%\DirectTrans\</code>. Bản portable <strong>không</strong> có luồng cập nhật/rollback đầy đủ qua <code>dtlauncher</code> như bản cài đặt.</p>
+        <table class="compact">
+            <thead>
+                <tr><th></th><th>Trình cài (khuyến nghị)</th><th>Portable</th></tr>
+            </thead>
+            <tbody>
+                <tr><td>Cập nhật nền + Restart/lần mở sau</td><td>Có</td><td>Hạn chế</td></tr>
+                <tr><td>Gỡ trong Installed apps</td><td>Có</td><td>Không (xóa thủ công)</td></tr>
+            </tbody>
+        </table>
+
+        <h2 id="settings">3. Lần chạy đầu &amp; cấu hình API</h2>
+        <p>Màn hình <strong>LOADING…</strong>, sau đó <strong>Cài đặt</strong> mở tự động nếu chưa có key (trừ khi chọn <strong>Google Free</strong>).</p>
 
         <h2 id="api-key">Lấy API key</h2>
-        <p>Chỉ cần khi dùng Gemini, Groq hoặc NVIDIA NIM làm nguồn chính. Google Free không yêu cầu key.</p>
+        <p>Cần khi dùng Gemini, GroqCloud, Cohere hoặc Deepseek (paid). <strong>Google Free</strong> không yêu cầu key. Provider mặc định: <strong>Gemini</strong>.</p>
         <table class="compact">
             <thead>
                 <tr><th>Provider</th><th>Đăng ký / tạo key</th></tr>
             </thead>
             <tbody>
                 <tr>
-                    <td><strong>Google Gemini</strong></td>
+                    <td><strong>Gemini</strong></td>
                     <td><a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">aistudio.google.com/app/apikey</a></td>
                 </tr>
                 <tr>
@@ -345,29 +369,36 @@
                     <td><a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a></td>
                 </tr>
                 <tr>
-                    <td><strong>NVIDIA NIM</strong></td>
-                    <td><a href="https://build.nvidia.com/settings/api-keys" target="_blank" rel="noopener">build.nvidia.com (API keys)</a> — <a href="https://docs.api.nvidia.com/" target="_blank" rel="noopener">docs</a></td>
+                    <td><strong>Cohere</strong></td>
+                    <td><a href="https://dashboard.cohere.com/api-keys" target="_blank" rel="noopener">dashboard.cohere.com/api-keys</a></td>
+                </tr>
+                <tr>
+                    <td><strong>Deepseek (paid)</strong></td>
+                    <td><a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com/api_keys</a></td>
+                </tr>
+                <tr>
+                    <td><strong>Google Free</strong></td>
+                    <td><em>Không cần API key</em></td>
                 </tr>
             </tbody>
         </table>
         <p class="note">Trong Settings, nút <strong>🔗 Get API key</strong> (theo từng provider) mở trang tương ứng. Sao chép key và dán vào ô <strong>API key</strong>; không chia sẻ key công khai.</p>
 
-        <h2 id="settings">3. Cài đặt trong Settings</h2>
         <div class="media-row">
             <div class="media-body">
                 <p>Toàn bộ cấu hình trên một màn hình: theme, ngôn ngữ UI, provider, API, phím tắt và tùy chọn hệ thống.</p>
-                <h3 id="settings-api">Nguồn dịch &amp; API</h3>
+                <h3 id="settings-api">Thao tác trong Settings</h3>
                 <ol class="steps">
-                    <li>Chọn <strong>Provider</strong> (Google Free / Gemini / Groq / NVIDIA NIM).</li>
+                    <li>Chọn <strong>Provider</strong> (mặc định <strong>Gemini</strong>; hoặc GroqCloud, Cohere, Deepseek (paid), Google Free).</li>
                     <li>Dán <strong>API key</strong> (bỏ qua nếu dùng Google Free).</li>
                     <li><strong>↻ Load Models</strong> — tải danh sách model dịch; thường đồng thời lưu key vừa dán.</li>
                     <li>Chọn <strong>Model</strong> trong dropdown (sau khi load thành công).</li>
                     <li><strong>Test</strong> — kiểm tra kết nối: <span class="pass">Pass</span> / <span class="fail">Fail</span> trên thanh công cụ.</li>
-                    <li><strong>Save Key</strong> — lưu key và model vào <code>config.json</code> (mã hóa DPAPI trên Windows).</li>
+                    <li><strong>Save Key</strong> — lưu vào <code>%LOCALAPPDATA%\DirectTrans\config.json</code> (mã hóa DPAPI).</li>
                 </ol>
                 <p>Icon <strong>×</strong> trong ô API key xóa nội dung nhanh. Khi chạy từ exe, tên model mặc định có thể reset mỗi lần khởi động; <strong>API key được giữ</strong>.</p>
-                <h3>Theme &amp; header</h3>
-                <p>Dropdown theme: <strong>Midnight Gold</strong>, <strong>Aurora Glass</strong>, <strong>Rose Champagne</strong>, <strong>Nord Snow</strong> (light). Các nút <strong>User manual</strong>, <strong>Feedback</strong>, <strong>Update</strong> nằm trên header.</p>
+                <h3>Theme, khay &amp; header</h3>
+                <p>Dropdown theme: <strong>Midnight Gold</strong>, <strong>Aurora Glass</strong>, <strong>Rose Champagne</strong>, <strong>Nord Snow</strong>. Header: <strong>User manual</strong>, <strong>Feedback</strong>, <strong>Update</strong>. <strong>Khởi động cùng Windows</strong> ghi HKCU Run. Menu khay: <strong>Bật/Tắt</strong> tạm dừng phím tắt, <strong>Thoát</strong> đóng app.</p>
             </div>
             <aside class="media-side">
                 <figure class="media-figure">
@@ -383,7 +414,16 @@
         <h2 id="hotkeys">4. Phím tắt</h2>
         <div class="media-row">
             <div class="media-body">
-                <p>Mặc định thường có hai hotkey (Popup → Việt / Anh). Thêm, sửa, xóa trong khung <strong>Phím tắt</strong>; nếu có hơn 5 dòng, dùng <strong>Xem thêm</strong>.</p>
+                <p>Thêm, sửa, xóa trong khung <strong>Phím tắt</strong>; nếu có hơn 5 dòng, dùng <strong>Xem thêm</strong>.</p>
+                <table class="compact">
+                    <thead>
+                        <tr><th>Phím mặc định</th><th>Ngôn ngữ đích</th><th>Chế độ</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd></td><td>Tiếng Việt</td><td><strong>Popup</strong></td></tr>
+                        <tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd></td><td>Tiếng Anh</td><td><strong>Popup</strong></td></tr>
+                    </tbody>
+                </table>
                 <table class="compact">
                     <thead>
                         <tr><th>Chế độ</th><th>Hành vi</th></tr>
@@ -413,7 +453,7 @@
             </aside>
         </div>
 
-        <h2 id="popup">5. Popup dịch</h2>
+        <h2 id="popup">5. Popup dịch &amp; Lock</h2>
         <div class="media-row">
             <div class="media-body">
                 <p>Hiện sau phím tắt chế độ <strong>Popup</strong>, căn giữa màn hình (hỗ trợ DPI scale cao).</p>
@@ -425,9 +465,10 @@
                         <tr><td>Provider</td><td>Dropdown chọn nguồn dịch; hiển thị provider đã dùng cho bản dịch hiện tại.</td></tr>
                         <tr><td>Theme (combo)</td><td>Đổi giao diện popup; đồng bộ với Settings nếu đang mở.</td></tr>
                         <tr><td>Font color &amp; size</td><td>Màu hex và cỡ chữ kết quả; lưu theo từng theme.</td></tr>
+                        <tr><td><strong>Lock</strong> (toggle)</td><td><strong>Bật:</strong> giữ cửa sổ qua click bên ngoài/<kbd>Esc</kbd>; bản dịch sau dùng lại cùng popup. <strong>Tắt:</strong> <kbd>Esc</kbd> đóng popup như thường. Trạng thái lưu trong config.</td></tr>
                         <tr><td><strong>Copy</strong></td><td>Sao chép bản dịch vào clipboard.</td></tr>
-                        <tr><td><strong>Replace</strong></td><td>Ẩn popup, quay lại app nguồn và thay đoạn đã chọn.</td></tr>
-                        <tr><td><kbd>Esc</kbd></td><td>Đóng popup dịch.</td></tr>
+                        <tr><td><strong>Replace</strong></td><td>Quay lại app nguồn và thay đoạn đã chọn (khi Lock tắt thì popup ẩn; khi Lock bật popup có thể giữ mở).</td></tr>
+                        <tr><td><kbd>Esc</kbd></td><td>Đóng popup (trừ khi Lock đang bật).</td></tr>
                     </tbody>
                 </table>
                 <p>Trong lúc <strong>Đang dịch…</strong>, Copy/Replace bị vô hiệu đến khi có kết quả hoặc lỗi.</p>
@@ -443,35 +484,58 @@
             </aside>
         </div>
 
-        <h2 id="tuy-chon">6. Tùy chọn &amp; khay hệ thống</h2>
-        <ul>
-            <li><strong>Khởi động cùng Windows</strong> — ghi registry Run (tài khoản hiện tại); khi nâng cấp exe, đường dẫn autostart được cập nhật tự động.</li>
-            <li><strong>Update</strong> — kiểm tra / mở trang phát hành GitHub.</li>
-            <li><strong>Feedback</strong> — soạn email kèm log <code>directtrans.log</code> (ưu tiên Outlook).</li>
-            <li>Menu khay: <strong>Bật/Tắt</strong> tạm dừng phím tắt (không thoát app), <strong>Thoát</strong> đóng hoàn toàn.</li>
-        </ul>
+        <h2 id="cap-nhat">6. Cập nhật phần mềm</h2>
+        <p>(Với bản cài qua <strong>DirectTrans-Setup</strong>.)</p>
+        <ol class="steps">
+            <li>App kiểm tra bản mới trên GitHub khi khởi động và theo lịch tự động.</li>
+            <li>Gói cài tải <strong>chạy nền</strong>, kiểm tra <code>release-manifest.json</code> và <code>SHA256SUMS.txt</code>.</li>
+            <li>Khi sẵn sàng: <strong>Restart để cập nhật</strong> hoặc <strong>Để sau</strong>.</li>
+            <li>Bản mới <strong>áp dụng</strong> khi <strong>Restart</strong> hoặc <strong>mở app lần sau</strong> — <em>không</em> áp dụng chỉ bằng <strong>Thoát</strong> mà không restart/lần mở kế tiếp.</li>
+            <li>Có thể hoãn nhắc tự động (snooze) từ hộp thoại cập nhật.</li>
+        </ol>
+        <p>Nút <strong>Update</strong> trên Settings: kiểm tra thủ công / mở trang phát hành.</p>
 
-        <h2 id="su-co">7. Xử lý sự cố</h2>
+        <h2 id="go-cai">7. Gỡ cài đặt</h2>
+        <ol class="steps">
+            <li><strong>Settings → Apps → Installed apps</strong> hoặc Start Menu → <strong>Uninstall DirectTrans</strong>.</li>
+            <li>Mặc định <strong>giữ</strong> dữ liệu người dùng. Chỉ chọn <strong>Delete user data</strong> nếu muốn xóa config, key và log trong <code>%LOCALAPPDATA%\DirectTrans\</code>.</li>
+        </ol>
+        <p>Bản portable: xóa thư mục chứa exe; dữ liệu có thể còn trong LocalAppData cho đến khi bạn xóa thủ công.</p>
+
+        <h2 id="su-co">8. Xử lý sự cố</h2>
         <div class="grid2">
             <div class="card">
+                <strong>App không dịch</strong>
+                Icon khay không ở trạng thái Tắt; bôi chọn trước hotkey; đã Save Key và Test Pass; thử Google Free; kiểm tra firewall/proxy.
+            </div>
+            <div class="card">
                 <strong>Không lấy được văn bản</strong>
-                Bôi chọn trước khi nhấn hotkey; click lại cửa sổ app đích; thử Copy thủ công để kiểm tra clipboard.
+                Click lại cửa sổ app đích; thử Copy thủ công để kiểm tra clipboard.
             </div>
             <div class="card">
                 <strong>Hotkey không phản hồi</strong>
-                Kiểm tra app đã bật trên khay; không ở trạng thái Tắt; đổi combo tránh trùng phần mềm khác.
+                Đổi combo tránh trùng; thoát và mở lại app (một instance).
+            </div>
+            <div class="card">
+                <strong>Clipboard bị khóa</strong>
+                App khác đang giữ clipboard — đợi hoặc đóng app đó rồi thử lại.
             </div>
             <div class="card">
                 <strong>Test API Fail</strong>
-                Key sai/hết hạn; chưa Load Models; firewall chặn HTTPS; thử provider khác hoặc Google Free.
+                Key sai/hết hạn; chưa Load Models; chọn đúng provider; thử provider khác.
             </div>
             <div class="card">
                 <strong>Replace sai định dạng</strong>
-                Một số app không xuất RTF qua clipboard — chỉ thay plain text; xem ghi chú kỹ thuật trong repo nếu cần.
+                Một số app không xuất RTF qua clipboard — chỉ thay plain text.
+            </div>
+            <div class="card">
+                <strong>Crash / lỗi không rõ</strong>
+                Gửi <code>%LOCALAPPDATA%\DirectTrans\logs\directtrans.log</code> qua <strong>Feedback</strong>. Không chia sẻ <code>config.json</code> công khai.
             </div>
         </div>
+        <p class="note"><strong>Feedback</strong> trong Settings ưu tiên đính kèm log <code>directtrans.log</code> (ưu tiên Outlook).</p>
 
-        <footer>© DirectTrans — Tài liệu người dùng (offline).</footer>
+        <footer>© DirectTrans — Tài liệu người dùng v3.x (offline).</footer>
     </main>
 </div>
 
