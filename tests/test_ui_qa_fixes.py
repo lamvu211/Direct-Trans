@@ -142,6 +142,14 @@ class TestUiQaFixes(unittest.TestCase):
         self.assertIn("#783d63", qss)
         self.assertIn("#b81463", qss)
 
+    def test_autostart_checkbox_visible_in_dark_themes(self):
+        """Start with Windows checkbox stays readable on dark Settings themes."""
+        for tid in ("midnight_gold", "aurora_glass"):
+            qss = qss_for(tid)
+            self.assertIn("QCheckBox#optionCheck::indicator", qss, tid)
+            self.assertIn("width: 18px", qss, tid)
+            self.assertNotIn("background: #1c1c28", qss, tid)
+
     def test_popup_copy_disabled_while_loading(self):
         popup = QtPopupWindow(config=self.config)
         popup.show(loading=True, target_lang="English", target_lang_code="en")
