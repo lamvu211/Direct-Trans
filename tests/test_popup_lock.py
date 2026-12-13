@@ -268,27 +268,30 @@ class PopupLockTests(unittest.TestCase):
         self.assertGreaterEqual(fg.left(), avail.left())
         self.assertGreaterEqual(fg.top(), avail.top())
 
-    def test_lock_button_visual_updates_on_toggle(self):
+    def test_lock_switch_visual_updates_on_toggle(self):
+        self.config.data["ui_language"] = "en"
         popup = QtPopupWindow(config=self.config)
         popup.show(translated_text="Hi", target_lang="EN", target_lang_code="en")
         self.app.processEvents()
-        btn = popup._lock_btn
-        self.assertFalse(btn.isChecked())
-        self.assertIn("🔓", btn.text())
+        switch = popup._lock_switch
+        label = popup._lock_label
+        self.assertIsNotNone(switch)
+        self.assertFalse(switch.isChecked())
+        self.assertEqual(label.text(), "Lock")
+        self.assertNotIn("🔓", label.text())
+        self.assertNotIn("🔒", label.text())
 
-        btn.setChecked(True)
-        btn.toggled.emit(True)
+        switch.setChecked(True)
+        switch.toggled.emit(True)
         self.app.processEvents()
-        self.assertTrue(btn.isChecked())
-        self.assertIn("🔒", btn.text())
-        self.assertIn("lockActive", btn.dynamicPropertyNames())
-        self.assertTrue(btn.property("lockActive"))
+        self.assertTrue(switch.isChecked())
+        self.assertTrue(switch.property("lockActive"))
+        self.assertIn("lockActive", switch.dynamicPropertyNames())
 
-        btn.setChecked(False)
-        btn.toggled.emit(False)
+        switch.setChecked(False)
+        switch.toggled.emit(False)
         self.app.processEvents()
-        self.assertIn("🔓", btn.text())
-        self.assertFalse(btn.property("lockActive"))
+        self.assertFalse(switch.property("lockActive"))
 
     def test_replace_closes_popup_when_lock_on(self):
         self.config.set_popup_lock_enabled(True)

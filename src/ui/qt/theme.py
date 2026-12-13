@@ -240,29 +240,22 @@ QCheckBox::indicator {
     height: 16px;
     border-radius: 4px;
 }
-QPushButton#lockBtn {
-    border-radius: 6px;
-    padding: 2px 10px;
+QLabel#lockLabel {
     font-size: 8pt;
     font-weight: 600;
-    min-height: 24px;
-    max-height: 24px;
-    background: rgba(255, 255, 255, 0.1);
-    color: #e8e4dc;
-    border: 1px solid rgba(180, 180, 190, 0.55);
 }
-QPushButton#lockBtn:hover {
-    background: rgba(255, 255, 255, 0.16);
-    border-color: rgba(200, 200, 210, 0.75);
+QCheckBox#popupLockSwitch {
+    spacing: 0;
 }
-QPushButton#lockBtn:checked {
-    background: rgba(37, 99, 235, 0.55);
-    color: #ffffff;
-    border: 2px solid #60a5fa;
+QCheckBox#popupLockSwitch::indicator {
+    width: 40px;
+    height: 22px;
 }
-QPushButton#lockBtn:checked:hover {
-    background: rgba(37, 99, 235, 0.68);
-    border-color: #93c5fd;
+QCheckBox#popupLockSwitch::indicator:unchecked {
+    image: url(@UI_SWITCH_OFF@);
+}
+QCheckBox#popupLockSwitch::indicator:checked {
+    image: url(@UI_SWITCH_ON@);
 }
 """
 
@@ -389,8 +382,9 @@ QCheckBox#optionCheck::indicator:hover {
     background: #4a4a62;
 }
 QCheckBox#optionCheck::indicator:checked {
-    border: 2px solid #fff8dc;
-    background: #d4af37;
+    border: 2px solid #f0d78c;
+    background: #1c1c28;
+    image: url(@UI_CHECKMARK@);
 }
 QTextEdit#popupText { color: #f0ebe3; }
 """ + _BASE
@@ -511,8 +505,9 @@ QCheckBox#optionCheck::indicator:hover {
     background: #3b2760;
 }
 QCheckBox#optionCheck::indicator:checked {
-    border: 2px solid #ecfeff;
-    background: #7c3aed;
+    border: 2px solid #a5f3fc;
+    background: #1a1030;
+    image: url(@UI_CHECKMARK@);
 }
 QTextEdit#popupText { color: #ffffff; }
 """ + _BASE
@@ -623,8 +618,9 @@ QCheckBox#optionCheck::indicator:hover {
     background: #ffe4e6;
 }
 QCheckBox#optionCheck::indicator:checked {
-    border: 2px solid #9d174d;
-    background: #f472b6;
+    border: 2px solid #be185d;
+    background: #fff5f7;
+    image: url(@UI_CHECKMARK@);
 }
 QLabel#statusBy { color: #9d174d; font-size: 8.5pt; font-weight: 600; }
 QTextEdit#popupText { color: #4C4F69; }
@@ -764,8 +760,9 @@ QCheckBox#optionCheck::indicator:hover {
     background: #E5E9F0;
 }
 QCheckBox#optionCheck::indicator:checked {
-    border: 2px solid #2E3440;
-    background: #5E81AC;
+    border: 2px solid #5E81AC;
+    background: #ECEFF4;
+    image: url(@UI_CHECKMARK@);
 }
 QLabel#statusBy { color: #3B4252; font-size: 8.5pt; font-weight: 600; }
 QTextEdit#popupText { color: #2E3440; }
@@ -842,7 +839,11 @@ DEFAULT_THEME_ID = "midnight_gold"
 
 
 def qss_for(theme_id: str) -> str:
-    return THEMES[theme_id]["qss"]
+    from ui.qt.theme_assets import resolve_qss_assets
+
+    if theme_id not in THEMES:
+        theme_id = DEFAULT_THEME_ID
+    return resolve_qss_assets(THEMES[theme_id]["qss"], theme_id)
 
 
 def label_for(theme_id: str) -> str:

@@ -11,7 +11,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtCore import Qt, QEvent
 from PySide6.QtGui import QGuiApplication, QKeyEvent
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QLineEdit, QScrollArea
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QLineEdit, QScrollArea, QCheckBox
 
 from config import Config
 from ui.i18n import TRANSLATIONS
@@ -150,6 +150,30 @@ class TestUiQaFixes(unittest.TestCase):
             indicator_block = qss.split("QCheckBox#optionCheck::indicator {", 1)[1].split("}", 1)[0]
             self.assertIn("width: 18px", indicator_block, tid)
             self.assertNotIn("#1c1c28", indicator_block, tid)
+
+    def test_autostart_checkbox_uses_checkmark_not_fill(self):
+        """Start with Windows: checked state shows checkmark image, not solid fill."""
+        for tid in THEME_IDS:
+            qss = qss_for(tid)
+            self.assertIn("QCheckBox#optionCheck::indicator:checked", qss, tid)
+            checked_block = qss.split("QCheckBox#optionCheck::indicator:checked {", 1)[1].split("}", 1)[0]
+            self.assertIn("image: url(", checked_block, tid)
+            self.assertNotIn("background: #c9a227", checked_block, tid)
+            self.assertNotIn("background: #5b21b6", checked_block, tid)
+            self.assertNotIn("background: #fda4af", checked_block, tid)
+            self.assertNotIn("background: #88C0D0", checked_block, tid)
+
+        w = QtSettingsWindow(self.config, None, None, None)
+        w.show()
+        self.app.processEvents()
+        cb = w._autostart_cb
+        self.assertIsInstance(cb, QCheckBox)
+        self.assertEqual(cb.objectName(), "optionCheck")
+        cb.setChecked(True)
+        self.app.processEvents()
+        self.assertTrue(cb.isChecked())
+        cb.setChecked(False)
+        w.close()
 
     def test_popup_copy_disabled_while_loading(self):
         popup = QtPopupWindow(config=self.config)
