@@ -1546,8 +1546,8 @@ class QtPopupWindow:
 
         import ctypes
 
-        self._replace_closing = True
         lock_on = self.is_popup_lock_enabled()
+        self._replace_closing = lock_on
         if self.window:
             self.window.hide()
         if lock_on:
@@ -1587,7 +1587,7 @@ class QtPopupWindow:
                 t = self._t()
 
                 def restore_and_error():
-                    if self._replace_closing and lock_on:
+                    if self._replace_closing:
                         return
                     if self.window and _is_qt_valid(self.window):
                         self.restore_visible()

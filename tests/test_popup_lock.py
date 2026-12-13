@@ -311,6 +311,34 @@ class PopupLockTests(unittest.TestCase):
         self.assertIsNone(popup.window)
         self.assertNotIn(popup, QtPopupWindow.open_popups)
 
+    def test_replace_restore_and_shows_error_when_lock_off(self):
+        self.config.set_popup_lock_enabled(False)
+        popup = QtPopupWindow(config=self.config)
+        popup.show(
+            translated_text="Hi",
+            target_lang="VI",
+            target_lang_code="vi",
+            original_hwnd=0x1000,
+            original_text="x",
+        )
+        self.app.processEvents()
+
+        def raise_error(*_args, **_kwargs):
+            raise RuntimeError("paste failed")
+
+        with patch(
+            "clipboard_util.ClipboardUtil.replace_selected_text",
+            side_effect=raise_error,
+        ), patch(
+            "threading.Thread",
+            side_effect=lambda target, daemon=True: PopupLockTests._run_sync(target),
+        ):
+            popup._replace()
+        self.app.processEvents()
+        self.assertIsNotNone(popup.window)
+        self.assertTrue(popup.window.isVisible())
+        self.assertIn("paste failed", popup.text_widget.toPlainText())
+
     def test_replace_does_not_restore_visible_when_lock_on(self):
         self.config.set_popup_lock_enabled(True)
         popup = QtPopupWindow(config=self.config)
