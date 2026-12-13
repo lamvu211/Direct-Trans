@@ -147,8 +147,9 @@ class TestUiQaFixes(unittest.TestCase):
         for tid in ("midnight_gold", "aurora_glass"):
             qss = qss_for(tid)
             self.assertIn("QCheckBox#optionCheck::indicator", qss, tid)
-            self.assertIn("width: 18px", qss, tid)
-            self.assertNotIn("background: #1c1c28", qss, tid)
+            indicator_block = qss.split("QCheckBox#optionCheck::indicator {", 1)[1].split("}", 1)[0]
+            self.assertIn("width: 18px", indicator_block, tid)
+            self.assertNotIn("#1c1c28", indicator_block, tid)
 
     def test_popup_copy_disabled_while_loading(self):
         popup = QtPopupWindow(config=self.config)

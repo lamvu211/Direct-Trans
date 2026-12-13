@@ -1554,7 +1554,6 @@ class QtPopupWindow:
             self.close(invalidate_async=True)
 
         target_hwnd = self.original_hwnd
-        close_after_paste = not lock_on
 
         def perform_paste():
             time.sleep(0.08)
@@ -1597,8 +1596,7 @@ class QtPopupWindow:
                 run_on_main(restore_and_error)
                 return
 
-            if close_after_paste:
-                run_on_main(self.close)
+            run_on_main(self.close)
 
         threading.Thread(target=perform_paste, daemon=True).start()
 
