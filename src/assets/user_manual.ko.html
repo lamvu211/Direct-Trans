@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DirectTrans — 사용 설명서</title>
+    <style>
+        :root {
+            --bg: #f4f2ee;
+            --paper: #fff;
+            --ink: #1a1a18;
+            --muted: #6b6860;
+            --accent: #b85c38;
+            --accent-soft: #f0e6df;
+            --border: #e0dbd3;
+            --ok: #2d8a4e;
+            --bad: #c0392b;
+            --sidebar-w: 240px;
+            --thumb-w: 300px;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        html { scroll-behavior: smooth; }
+        body {
+            font-family: "Segoe UI", system-ui, sans-serif;
+            font-size: 15px;
+            line-height: 1.55;
+            color: var(--ink);
+            background: var(--bg);
+        }
+        .shell {
+            display: grid;
+            grid-template-columns: var(--sidebar-w) 1fr;
+            min-height: 100vh;
+            max-width: 1320px;
+            margin: 0 auto;
+            background: var(--paper);
+            border-left: 1px solid var(--border);
+            border-right: 1px solid var(--border);
+        }
+        .toc {
+            position: sticky;
+            top: 0;
+            align-self: start;
+            max-height: 100vh;
+            overflow-y: auto;
+            padding: 16px 12px 28px;
+            border-right: 1px solid var(--border);
+            background: #faf8f5;
+        }
+        .toc-brand {
+            font-weight: 700;
+            font-size: 17px;
+            padding: 4px 8px 12px;
+            border-bottom: 1px solid var(--border);
+            margin-bottom: 10px;
+        }
+        .toc small { display: block; color: var(--muted); font-weight: 400; font-size: 12px; margin-top: 3px; }
+        .toc a {
+            display: block;
+            padding: 6px 10px;
+            color: var(--ink);
+            text-decoration: none;
+            border-radius: 4px;
+            font-size: 13px;
+        }
+        .toc a:hover, .toc a:focus { background: var(--accent-soft); color: var(--accent); }
+        .toc .sub { padding-left: 14px; font-size: 12px; color: var(--muted); }
+        main { padding: 20px 24px 36px; min-width: 0; }
+        h1 { font-size: 24px; margin-bottom: 6px; }
+        .lead { color: var(--muted); margin-bottom: 18px; font-size: 14px; }
+        h2 {
+            font-size: 18px;
+            margin: 24px 0 10px;
+            padding-bottom: 5px;
+            border-bottom: 2px solid var(--accent-soft);
+            color: var(--accent);
+        }
+        h3 { font-size: 16px; margin: 14px 0 8px; }
+        p, ul, ol { margin-bottom: 10px; }
+        ul, ol { padding-left: 20px; }
+        li { margin-bottom: 4px; }
+        a { color: var(--accent); }
+        kbd, .kbd {
+            background: #eeeae4;
+            border: 1px solid var(--border);
+            border-radius: 3px;
+            padding: 2px 6px;
+            font-family: Consolas, monospace;
+            font-size: 13px;
+        }
+        .grid2 {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+            margin: 10px 0 14px;
+        }
+        .card {
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 10px 12px;
+            background: #fdfcfa;
+            font-size: 14px;
+        }
+        .card strong { display: block; margin-bottom: 5px; font-size: 14px; }
+        .note {
+            background: #fff8e6;
+            border: 1px solid #e6d48a;
+            border-radius: 6px;
+            padding: 10px 12px;
+            font-size: 14px;
+            margin: 10px 0;
+        }
+        table.compact {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 14px;
+            margin: 10px 0 12px;
+        }
+        table.compact th, table.compact td {
+            border: 1px solid var(--border);
+            padding: 7px 10px;
+            text-align: left;
+        }
+        table.compact th { background: #f5f0ea; }
+        .pass { color: var(--ok); font-weight: 600; }
+        .fail { color: var(--bad); font-weight: 600; }
+
+        /* Text left, thumbnail right — full image file unchanged */
+        .media-row {
+            display: flex;
+            flex-direction: row;
+            gap: 18px;
+            align-items: flex-start;
+            margin: 12px 0 18px;
+        }
+        .media-body { flex: 1; min-width: 0; }
+        .media-body > :last-child { margin-bottom: 0; }
+        .media-side {
+            flex: 0 0 var(--thumb-w);
+            width: var(--thumb-w);
+            max-width: 36%;
+        }
+        .media-stack { display: flex; flex-direction: column; gap: 10px; }
+        figure.media-figure { margin: 0; }
+        .thumb-btn {
+            display: block;
+            width: 100%;
+            padding: 0;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: #fff;
+            cursor: zoom-in;
+            position: relative;
+            overflow: hidden;
+            text-align: left;
+        }
+        .thumb-btn:hover, .thumb-btn:focus-visible {
+            border-color: var(--accent);
+            box-shadow: 0 3px 14px rgba(184, 92, 56, 0.2);
+            outline: none;
+        }
+        .thumb-btn img {
+            display: block;
+            width: 100%;
+            height: auto;
+            max-height: 200px;
+            object-fit: contain;
+            object-position: top center;
+            pointer-events: none;
+        }
+        .media-stack .thumb-btn img { max-height: 160px; }
+        .zoom-badge {
+            position: absolute;
+            right: 8px;
+            bottom: 8px;
+            width: 28px;
+            height: 28px;
+            border-radius: 6px;
+            background: rgba(26, 26, 24, 0.72);
+            color: #fff;
+            font-size: 15px;
+            line-height: 28px;
+            text-align: center;
+            opacity: 0;
+            transition: opacity 0.15s ease;
+            pointer-events: none;
+        }
+        .thumb-btn:hover .zoom-badge,
+        .thumb-btn:focus-visible .zoom-badge { opacity: 1; }
+        figcaption {
+            margin-top: 6px;
+            font-size: 12px;
+            color: var(--muted);
+            line-height: 1.4;
+        }
+
+        .lightbox {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 10000;
+            background: rgba(10, 10, 10, 0.88);
+            align-items: center;
+            justify-content: center;
+            padding: 32px;
+        }
+        .lightbox.is-open { display: flex; }
+        .lightbox-backdrop {
+            position: absolute;
+            inset: 0;
+            cursor: zoom-out;
+        }
+        .lightbox-panel {
+            position: relative;
+            z-index: 1;
+            max-width: min(96vw, 1400px);
+            max-height: 92vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .lightbox-panel img {
+            max-width: 100%;
+            max-height: calc(92vh - 40px);
+            width: auto;
+            height: auto;
+            object-fit: contain;
+            border-radius: 4px;
+            box-shadow: 0 12px 48px rgba(0, 0, 0, 0.45);
+        }
+        .lightbox-cap {
+            margin-top: 10px;
+            color: #e8e6e1;
+            font-size: 13px;
+            text-align: center;
+            max-width: 640px;
+        }
+        .lightbox-hint {
+            position: fixed;
+            top: 16px;
+            right: 20px;
+            z-index: 2;
+            color: rgba(255, 255, 255, 0.75);
+            font-size: 13px;
+        }
+
+        .steps { counter-reset: st; list-style: none; padding-left: 0; }
+        .steps li {
+            counter-increment: st;
+            padding-left: 30px;
+            position: relative;
+            margin-bottom: 8px;
+        }
+        .steps li::before {
+            content: counter(st);
+            position: absolute;
+            left: 0;
+            width: 22px;
+            height: 22px;
+            background: var(--accent);
+            color: #fff;
+            font-size: 11px;
+            font-weight: 700;
+            text-align: center;
+            line-height: 22px;
+            border-radius: 50%;
+        }
+        footer {
+            margin-top: 28px;
+            padding-top: 14px;
+            border-top: 1px solid var(--border);
+            font-size: 12px;
+            color: var(--muted);
+            text-align: center;
+        }
+        @media (max-width: 880px) {
+            .shell { grid-template-columns: 1fr; }
+            .toc { position: relative; max-height: none; border-right: none; border-bottom: 1px solid var(--border); }
+            .grid2 { grid-template-columns: 1fr; }
+            .media-row { flex-direction: column; }
+            .media-side { max-width: 100%; width: 100%; flex: none; }
+            .thumb-btn img { max-height: 240px; }
+        }
+    </style>
+</head>
+<body>
+<div class="shell">
+    <nav class="toc" aria-label="TOC">
+        <div class="toc-brand">DirectTrans<small>사용자 안내</small></div>
+        <a href="#install">1. 설치</a>
+        <a href="#first-run">2. 첫 실행</a>
+        <a href="#daily">3. 매일 쓰기</a>
+        <a href="#lock-replace">4. 팝업 고정 & 바꾸기</a>
+        <a href="#updates">5. 업데이트 & 제거</a>
+        <a href="#help">6. 문제 해결</a>
+    </nav>
+
+    <main>
+        <h1>DirectTrans 사용 설명서</h1>
+        <p class="lead">오프라인 안내 — 설정의 <strong>사용 설명서</strong> 버튼으로 엽니다. 이미지를 클릭하면 확대됩니다 (<kbd>Esc</kbd>로 닫기).</p>
+
+        <h2 id="install">1. 설치</h2>
+        <ol class="steps">
+            <li>배포 페이지에서 <strong>DirectTrans Setup</strong> 파일을 받습니다.</li>
+            <li>Setup을 실행하고 <strong>Next</strong>로 진행합니다.</li>
+            <li>마지막 단계에서 <strong>Launch DirectTrans</strong>를 켠 채 <strong>Finish</strong>를 누릅니다.</li>
+        </ol>
+        <p>앱은 <strong>시스템 트레이</strong>에서 실행됩니다. 설정을 다시 열려면 트레이 아이콘을 더블 클릭하세요.</p>
+
+        <h2 id="first-run">2. 첫 실행</h2>
+        <div class="media-row">
+            <div class="media-body">
+                <p>설치 직후 <strong>설정</strong> 창이 열리는 경우가 많습니다:</p>
+        <ol class="steps">
+            <li><strong>번역 소스</strong>(Provider)를 고릅니다. <strong>Google Free</strong>는 키가 필요 없어 빠르게 써 볼 수 있습니다.</li>
+            <li>Provider는 다섯 가지(Gemini, GroqCloud, Cohere, Deepseek (paid), Google Free)입니다. 키가 필요하면 <strong>🔗 API 키 받기</strong>로 사이트에서 키를 만든 뒤 <strong>붙여넣기</strong> 하세요(키를 공유하지 마세요).</li>
+            <li><strong>Cohere</strong>를 고르면 설정에서 두 가지 모델(일반 기본·번역 최적화) 중 하나를 고를 수 있습니다.</li>
+            <li><strong>테스트</strong>를 눌러 <span class="pass">성공</span>이면 됩니다.</li>
+            <li>새 키를 붙였으면 <strong>키 저장</strong>을 누르세요.</li>
+        </ol>
+                <table class="compact">
+                    <caption style="caption-side:top;text-align:left;font-weight:600;margin-bottom:6px">API 키 받는 곳</caption>
+                    <thead><tr><th>Provider</th><th>Link</th></tr></thead>
+                    <tbody>
+                        <tr><td><strong>Google Gemini</strong></td><td><a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">aistudio.google.com/app/apikey</a></td></tr>
+<tr><td><strong>GroqCloud</strong></td><td><a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a></td></tr>
+<tr><td><strong>Cohere</strong></td><td><a href="https://dashboard.cohere.com/api-keys" target="_blank" rel="noopener">dashboard.cohere.com/api-keys</a></td></tr>
+<tr><td><strong>Deepseek (paid)</strong></td><td><a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com/api_keys</a></td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <aside class="media-side">
+                <figure class="media-figure">
+                    <button type="button" class="thumb-btn js-lightbox" data-caption="DirectTrans 설정 — Nord Snow.">
+                        <img src="manual/ko/screenshot_settings.png" alt="설정 — 소스와 API 키." />
+                        <span class="zoom-badge" aria-hidden="true">🔍</span>
+                    </button>
+                    <figcaption>설정 — 소스와 API 키.</figcaption>
+                </figure>
+            </aside>
+        </div>
+
+        <h2 id="daily">3. 매일 쓰기</h2>
+        <div class="media-row">
+            <div class="media-body">
+                <ol class="steps">
+            <li>번역할 글자를 드래그해 선택합니다.</li>
+            <li>단축키를 누릅니다. 기본값은 보통 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>(베트남어로)와 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>(영어로)입니다. <strong>단축키</strong>에서 바꿀 수 있습니다.</li>
+            <li><strong>팝업</strong>에 번역이 보입니다. <strong>복사</strong> 또는 <strong>바꾸기</strong>(4절)를 사용하세요.</li>
+        </ol>
+        <p class="note">트레이 아이콘이 켜져 있어야 합니다. 트레이 메뉴에서 <strong>끄기</strong>를 선택하면 단축키가 잠시 멈춥니다.</p>
+            </div>
+            <aside class="media-side media-stack">
+                <figure class="media-figure">
+                    <button type="button" class="thumb-btn js-lightbox" data-caption="번역 팝업.">
+                        <img src="manual/ko/screenshot_popup.png" alt="단축키 후 번역 팝업." />
+                        <span class="zoom-badge" aria-hidden="true">🔍</span>
+                    </button>
+                    <figcaption>단축키 후 번역 팝업.</figcaption>
+                </figure>
+                <figure class="media-figure">
+                    <button type="button" class="thumb-btn js-lightbox" data-caption="단축키 대화상자.">
+                        <img src="manual/ko/screenshot_hotkey_dialog.png" alt="단축키 추가·편집." />
+                        <span class="zoom-badge" aria-hidden="true">🔍</span>
+                    </button>
+                    <figcaption>단축키 추가·편집.</figcaption>
+                </figure>
+            </aside>
+        </div>
+
+        <h2 id="lock-replace">4. 팝업 고정 & 바꾸기</h2>
+        <h3>Lock Popup</h3>
+        <p>번역 팝업의 <strong>Lock Popup</strong> 토글을 켜면 바깥을 클릭해도 창이 <strong>사라지지 않습니다</strong> — 문서와 나란히 읽을 때 유용합니다. 선택은 다음에도 기억됩니다.</p>
+        <p>같은 팝업에서 끄면 바깥 클릭 시 창이 숨겨져 잠깐만 볼 때 좋습니다.</p>
+        <h3>바꾸기 (Replace)</h3>
+        <p>팝업의 <strong>바꾸기</strong>(또는 바꾸기 모드 단축키)는 선택한 글을 번역문으로 <strong>덮어씁니다</strong>. 실행 전에 확인하세요 — 되돌리기 어려운 앱이 있습니다.</p>
+
+        <h2 id="updates">5. 업데이트 & 제거</h2>
+        <p>DirectTrans는 새 버전을 <strong>자동으로 확인</strong>하고, 있으면 <strong>백그라운드에서 받습니다</strong>. <strong>다음 실행</strong> 때 새 버전이 적용됩니다. 설정의 <strong>업데이트</strong>로 수동 확인도 가능합니다.</p>
+        <p><strong>제거:</strong> Windows <em>설정 → 앱 → 설치된 앱</em>에서 <strong>DirectTrans</strong> 제거. 시작 메뉴의 제거 항목이 있으면 그것도 됩니다.</p>
+
+        <h2 id="help">6. 문제 해결</h2>
+        <div class="grid2">
+            <div class="card"><strong>번역이 안 됨</strong> 글자를 선택했는지, 트레이가 켜졌는지, 테스트 통과 또는 Google Free를 확인하세요.</div>
+            <div class="card"><strong>팝업이 안 뜸</strong> 단축키를 다시 누르고, 다른 프로그램과 충돌 여부·설정의 단축키를 확인하세요.</div>
+            <div class="card"><strong>앱이 혼자 꺼짐</strong> 아래 로그를 보내고 직전에 한 일을 짧게 적어 주세요.</div>
+        </div>
+        <h3>로그 보내기</h3>
+        <p>파일 탐색기 주소창에 붙여 넣고 Enter:</p>
+        <p><kbd>%LOCALAPPDATA%\DirectTrans\logs</kbd></p>
+        <p>예: <code>C:\Users\사용자이름\AppData\Local\DirectTrans\logs</code> — 가장 최근 <code>.log</code> 파일을 첨부하세요.</p>
+
+        <footer>© DirectTrans — 사용자 안내(오프라인).</footer>
+    </main>
+</div>
+
+<div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Zoom" hidden>
+    <div class="lightbox-backdrop js-lightbox-close" tabindex="-1"></div>
+    <p class="lightbox-hint"><kbd>Esc</kbd> Esc 닫기 · 배경 클릭</p>
+    <div class="lightbox-panel">
+        <img id="lightbox-img" src="" alt="" />
+        <p id="lightbox-cap" class="lightbox-cap"></p>
+    </div>
+</div>
+
+<script>
+(function () {
+    var lb = document.getElementById("lightbox");
+    var lbImg = document.getElementById("lightbox-img");
+    var lbCap = document.getElementById("lightbox-cap");
+    var lastFocus = null;
+
+    function openLightbox(src, alt, caption) {
+        lastFocus = document.activeElement;
+        lbImg.src = src;
+        lbImg.alt = alt || "";
+        lbCap.textContent = caption || alt || "";
+        lb.classList.add("is-open");
+        lb.removeAttribute("hidden");
+        document.body.style.overflow = "hidden";
+    }
+
+    function closeLightbox() {
+        lb.classList.remove("is-open");
+        lb.setAttribute("hidden", "");
+        lbImg.removeAttribute("src");
+        document.body.style.overflow = "";
+        if (lastFocus && lastFocus.focus) lastFocus.focus();
+    }
+
+    document.querySelectorAll(".js-lightbox").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            var img = btn.querySelector("img");
+            if (!img) return;
+            openLightbox(img.src, img.alt, btn.getAttribute("data-caption") || "");
+        });
+    });
+
+    lb.querySelectorAll(".js-lightbox-close").forEach(function (el) {
+        el.addEventListener("click", closeLightbox);
+    });
+
+    document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && lb.classList.contains("is-open")) {
+            e.preventDefault();
+            closeLightbox();
+        }
+    });
+})();
+</script>
+</body>
+</html>

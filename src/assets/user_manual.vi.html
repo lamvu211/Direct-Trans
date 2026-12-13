@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DirectTrans — Hướng dẫn sử dụng</title>
+    <style>
+        :root {
+            --bg: #f4f2ee;
+            --paper: #fff;
+            --ink: #1a1a18;
+            --muted: #6b6860;
+            --accent: #b85c38;
+            --accent-soft: #f0e6df;
+            --border: #e0dbd3;
+            --ok: #2d8a4e;
+            --bad: #c0392b;
+            --sidebar-w: 240px;
+            --thumb-w: 300px;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        html { scroll-behavior: smooth; }
+        body {
+            font-family: "Segoe UI", system-ui, sans-serif;
+            font-size: 15px;
+            line-height: 1.55;
+            color: var(--ink);
+            background: var(--bg);
+        }
+        .shell {
+            display: grid;
+            grid-template-columns: var(--sidebar-w) 1fr;
+            min-height: 100vh;
+            max-width: 1320px;
+            margin: 0 auto;
+            background: var(--paper);
+            border-left: 1px solid var(--border);
+            border-right: 1px solid var(--border);
+        }
+        .toc {
+            position: sticky;
+            top: 0;
+            align-self: start;
+            max-height: 100vh;
+            overflow-y: auto;
+            padding: 16px 12px 28px;
+            border-right: 1px solid var(--border);
+            background: #faf8f5;
+        }
+        .toc-brand {
+            font-weight: 700;
+            font-size: 17px;
+            padding: 4px 8px 12px;
+            border-bottom: 1px solid var(--border);
+            margin-bottom: 10px;
+        }
+        .toc small { display: block; color: var(--muted); font-weight: 400; font-size: 12px; margin-top: 3px; }
+        .toc a {
+            display: block;
+            padding: 6px 10px;
+            color: var(--ink);
+            text-decoration: none;
+            border-radius: 4px;
+            font-size: 13px;
+        }
+        .toc a:hover, .toc a:focus { background: var(--accent-soft); color: var(--accent); }
+        .toc .sub { padding-left: 14px; font-size: 12px; color: var(--muted); }
+        main { padding: 20px 24px 36px; min-width: 0; }
+        h1 { font-size: 24px; margin-bottom: 6px; }
+        .lead { color: var(--muted); margin-bottom: 18px; font-size: 14px; }
+        h2 {
+            font-size: 18px;
+            margin: 24px 0 10px;
+            padding-bottom: 5px;
+            border-bottom: 2px solid var(--accent-soft);
+            color: var(--accent);
+        }
+        h3 { font-size: 16px; margin: 14px 0 8px; }
+        p, ul, ol { margin-bottom: 10px; }
+        ul, ol { padding-left: 20px; }
+        li { margin-bottom: 4px; }
+        a { color: var(--accent); }
+        kbd, .kbd {
+            background: #eeeae4;
+            border: 1px solid var(--border);
+            border-radius: 3px;
+            padding: 2px 6px;
+            font-family: Consolas, monospace;
+            font-size: 13px;
+        }
+        .grid2 {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+            margin: 10px 0 14px;
+        }
+        .card {
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 10px 12px;
+            background: #fdfcfa;
+            font-size: 14px;
+        }
+        .card strong { display: block; margin-bottom: 5px; font-size: 14px; }
+        .note {
+            background: #fff8e6;
+            border: 1px solid #e6d48a;
+            border-radius: 6px;
+            padding: 10px 12px;
+            font-size: 14px;
+            margin: 10px 0;
+        }
+        table.compact {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 14px;
+            margin: 10px 0 12px;
+        }
+        table.compact th, table.compact td {
+            border: 1px solid var(--border);
+            padding: 7px 10px;
+            text-align: left;
+        }
+        table.compact th { background: #f5f0ea; }
+        .pass { color: var(--ok); font-weight: 600; }
+        .fail { color: var(--bad); font-weight: 600; }
+
+        /* Text left, thumbnail right — full image file unchanged */
+        .media-row {
+            display: flex;
+            flex-direction: row;
+            gap: 18px;
+            align-items: flex-start;
+            margin: 12px 0 18px;
+        }
+        .media-body { flex: 1; min-width: 0; }
+        .media-body > :last-child { margin-bottom: 0; }
+        .media-side {
+            flex: 0 0 var(--thumb-w);
+            width: var(--thumb-w);
+            max-width: 36%;
+        }
+        .media-stack { display: flex; flex-direction: column; gap: 10px; }
+        figure.media-figure { margin: 0; }
+        .thumb-btn {
+            display: block;
+            width: 100%;
+            padding: 0;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: #fff;
+            cursor: zoom-in;
+            position: relative;
+            overflow: hidden;
+            text-align: left;
+        }
+        .thumb-btn:hover, .thumb-btn:focus-visible {
+            border-color: var(--accent);
+            box-shadow: 0 3px 14px rgba(184, 92, 56, 0.2);
+            outline: none;
+        }
+        .thumb-btn img {
+            display: block;
+            width: 100%;
+            height: auto;
+            max-height: 200px;
+            object-fit: contain;
+            object-position: top center;
+            pointer-events: none;
+        }
+        .media-stack .thumb-btn img { max-height: 160px; }
+        .zoom-badge {
+            position: absolute;
+            right: 8px;
+            bottom: 8px;
+            width: 28px;
+            height: 28px;
+            border-radius: 6px;
+            background: rgba(26, 26, 24, 0.72);
+            color: #fff;
+            font-size: 15px;
+            line-height: 28px;
+            text-align: center;
+            opacity: 0;
+            transition: opacity 0.15s ease;
+            pointer-events: none;
+        }
+        .thumb-btn:hover .zoom-badge,
+        .thumb-btn:focus-visible .zoom-badge { opacity: 1; }
+        figcaption {
+            margin-top: 6px;
+            font-size: 12px;
+            color: var(--muted);
+            line-height: 1.4;
+        }
+
+        .lightbox {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 10000;
+            background: rgba(10, 10, 10, 0.88);
+            align-items: center;
+            justify-content: center;
+            padding: 32px;
+        }
+        .lightbox.is-open { display: flex; }
+        .lightbox-backdrop {
+            position: absolute;
+            inset: 0;
+            cursor: zoom-out;
+        }
+        .lightbox-panel {
+            position: relative;
+            z-index: 1;
+            max-width: min(96vw, 1400px);
+            max-height: 92vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .lightbox-panel img {
+            max-width: 100%;
+            max-height: calc(92vh - 40px);
+            width: auto;
+            height: auto;
+            object-fit: contain;
+            border-radius: 4px;
+            box-shadow: 0 12px 48px rgba(0, 0, 0, 0.45);
+        }
+        .lightbox-cap {
+            margin-top: 10px;
+            color: #e8e6e1;
+            font-size: 13px;
+            text-align: center;
+            max-width: 640px;
+        }
+        .lightbox-hint {
+            position: fixed;
+            top: 16px;
+            right: 20px;
+            z-index: 2;
+            color: rgba(255, 255, 255, 0.75);
+            font-size: 13px;
+        }
+
+        .steps { counter-reset: st; list-style: none; padding-left: 0; }
+        .steps li {
+            counter-increment: st;
+            padding-left: 30px;
+            position: relative;
+            margin-bottom: 8px;
+        }
+        .steps li::before {
+            content: counter(st);
+            position: absolute;
+            left: 0;
+            width: 22px;
+            height: 22px;
+            background: var(--accent);
+            color: #fff;
+            font-size: 11px;
+            font-weight: 700;
+            text-align: center;
+            line-height: 22px;
+            border-radius: 50%;
+        }
+        footer {
+            margin-top: 28px;
+            padding-top: 14px;
+            border-top: 1px solid var(--border);
+            font-size: 12px;
+            color: var(--muted);
+            text-align: center;
+        }
+        @media (max-width: 880px) {
+            .shell { grid-template-columns: 1fr; }
+            .toc { position: relative; max-height: none; border-right: none; border-bottom: 1px solid var(--border); }
+            .grid2 { grid-template-columns: 1fr; }
+            .media-row { flex-direction: column; }
+            .media-side { max-width: 100%; width: 100%; flex: none; }
+            .thumb-btn img { max-height: 240px; }
+        }
+    </style>
+</head>
+<body>
+<div class="shell">
+    <nav class="toc" aria-label="TOC">
+        <div class="toc-brand">DirectTrans<small>Hướng dẫn người dùng</small></div>
+        <a href="#cai-dat">1. Cài đặt</a>
+        <a href="#lan-dau">2. Lần đầu mở app</a>
+        <a href="#hang-ngay">3. Dùng hằng ngày</a>
+        <a href="#lock-replace">4. Khóa popup & Replace</a>
+        <a href="#cap-nhat">5. Cập nhật & gỡ</a>
+        <a href="#loi">6. Gặp lỗi</a>
+    </nav>
+
+    <main>
+        <h1>Hướng dẫn sử dụng DirectTrans</h1>
+        <p class="lead">Tài liệu ngoại tuyến — mở bằng nút <strong>Hướng dẫn</strong> trong Cài đặt. Bấm ảnh để xem phóng to (<kbd>Esc</kbd> để đóng).</p>
+
+        <h2 id="cai-dat">1. Cài đặt</h2>
+        <ol class="steps">
+            <li>Tải file <strong>DirectTrans Setup</strong> từ trang phát hành.</li>
+            <li>Chạy file Setup, bấm <strong>Next</strong> theo từng bước.</li>
+            <li>Ở bước cuối, giữ tick <strong>Launch DirectTrans</strong> rồi bấm <strong>Finish</strong>.</li>
+        </ol>
+        <p>App chạy nền trên <strong>khay hệ thống</strong> (góc dưới bên phải màn hình). Muốn mở lại Cài đặt: bấm đúp chuột vào biểu tượng DirectTrans trên khay.</p>
+
+        <h2 id="lan-dau">2. Lần đầu mở app</h2>
+        <div class="media-row">
+            <div class="media-body">
+                <p>Cửa sổ <strong>Cài đặt</strong> thường mở ngay sau khi cài xong. Làm lần lượt:</p>
+        <ol class="steps">
+            <li>Chọn <strong>nguồn dịch</strong> (Provider). <strong>Google Free</strong> không cần khóa — dùng thử nhanh.</li>
+            <li>Có năm provider: Gemini, GroqCloud, Cohere, Deepseek (paid) và Google Free. Với provider cần key: bấm <strong>🔗 Lấy API key</strong>, tạo key trên trang đó, copy và <strong>dán</strong> vào ô (không gửi key cho ai).</li>
+            <li>Khi chọn <strong>Cohere</strong>, Cài đặt có hai model — mặc định chung và bản tối ưu dịch. Cả hai đều dùng được; thử model dịch nếu bạn cần chất lượng cao hơn.</li>
+            <li>Bấm <strong>Kiểm tra</strong> (Test). Thấy <span class="pass">Thành công</span> là ổn.</li>
+            <li>Bấm <strong>Lưu Key</strong> nếu bạn vừa dán key mới.</li>
+        </ol>
+                <table class="compact">
+                    <caption style="caption-side:top;text-align:left;font-weight:600;margin-bottom:6px">Lấy API key ở đâu</caption>
+                    <thead><tr><th>Provider</th><th>Link</th></tr></thead>
+                    <tbody>
+                        <tr><td><strong>Google Gemini</strong></td><td><a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">aistudio.google.com/app/apikey</a></td></tr>
+<tr><td><strong>GroqCloud</strong></td><td><a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a></td></tr>
+<tr><td><strong>Cohere</strong></td><td><a href="https://dashboard.cohere.com/api-keys" target="_blank" rel="noopener">dashboard.cohere.com/api-keys</a></td></tr>
+<tr><td><strong>Deepseek (paid)</strong></td><td><a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com/api_keys</a></td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <aside class="media-side">
+                <figure class="media-figure">
+                    <button type="button" class="thumb-btn js-lightbox" data-caption="Cài đặt DirectTrans — Nord Snow.">
+                        <img src="manual/vi/screenshot_settings.png" alt="Cửa sổ Cài đặt — chọn nguồn dịch và API key." />
+                        <span class="zoom-badge" aria-hidden="true">🔍</span>
+                    </button>
+                    <figcaption>Cửa sổ Cài đặt — chọn nguồn dịch và API key.</figcaption>
+                </figure>
+            </aside>
+        </div>
+
+        <h2 id="hang-ngay">3. Dùng hằng ngày</h2>
+        <div class="media-row">
+            <div class="media-body">
+                <ol class="steps">
+            <li>Bôi đen đoạn chữ cần dịch (trình duyệt, Word, email…).</li>
+            <li>Bấm phím tắt. Mặc định thường là <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> (dịch sang tiếng Việt) và <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd> (dịch sang tiếng Anh). Bạn có thể đổi trong mục <strong>Phím tắt</strong>.</li>
+            <li>Cửa sổ <strong>popup</strong> hiện bản dịch. Bấm <strong>Copy</strong> để sao chép, hoặc <strong>Replace</strong> để thay trực tiếp (xem mục 4).</li>
+        </ol>
+        <p class="note">Icon trên khay phải đang bật. Nếu bạn chọn <strong>Tắt</strong> trong menu khay, phím tắt tạm không hoạt động.</p>
+            </div>
+            <aside class="media-side media-stack">
+                <figure class="media-figure">
+                    <button type="button" class="thumb-btn js-lightbox" data-caption="Popup dịch.">
+                        <img src="manual/vi/screenshot_popup.png" alt="Popup bản dịch sau khi bấm phím tắt." />
+                        <span class="zoom-badge" aria-hidden="true">🔍</span>
+                    </button>
+                    <figcaption>Popup bản dịch sau khi bấm phím tắt.</figcaption>
+                </figure>
+                <figure class="media-figure">
+                    <button type="button" class="thumb-btn js-lightbox" data-caption="Hộp thoại phím tắt.">
+                        <img src="manual/vi/screenshot_hotkey_dialog.png" alt="Thêm hoặc sửa phím tắt." />
+                        <span class="zoom-badge" aria-hidden="true">🔍</span>
+                    </button>
+                    <figcaption>Thêm hoặc sửa phím tắt.</figcaption>
+                </figure>
+            </aside>
+        </div>
+
+        <h2 id="lock-replace">4. Khóa popup & Replace</h2>
+        <h3>Lock Popup (khóa popup)</h3>
+        <p>Trên popup dịch, bật công tắc <strong>Lock Popup</strong> khi bạn muốn cửa sổ <strong>không tự biến mất</strong> lúc bấm chỗ khác — ví dụ đọc song song với Word. Lựa chọn được nhớ cho lần sau.</p>
+        <p>Tắt cùng công tắc đó trên popup nếu bạn muốn bấm ra ngoài là ẩn cửa sổ (xem nhanh một lần).</p>
+        <h3>Replace</h3>
+        <p>Nút <strong>Replace</strong> trên popup (hoặc phím tắt chế độ Replace) <strong>ghi đè</strong> đoạn bạn đã bôi đen bằng bản dịch. Hãy chắc chắn trước khi bấm — thao tác khó hoàn tác trong một số app.</p>
+
+        <h2 id="cap-nhat">5. Cập nhật & gỡ cài</h2>
+        <p>DirectTrans <strong>tự kiểm tra</strong> bản mới. Khi có bản mới, app <strong>tải về</strong> nền; lần mở app sau sẽ <strong>áp dụng</strong> bản đó. Bạn cũng có thể bấm <strong>Cập nhật</strong> trên thanh Cài đặt để kiểm tra tay.</p>
+        <p><strong>Gỡ cài:</strong> Mở <em>Cài đặt Windows → Ứng dụng → Ứng dụng đã cài</em>, tìm <strong>DirectTrans</strong>, chọn Gỡ. Hoặc chạy <strong>Uninstall</strong> trong menu Start nếu có.</p>
+
+        <h2 id="loi">6. Gặp lỗi</h2>
+        <div class="grid2">
+            <div class="card"><strong>App không dịch</strong> Kiểm tra đã bôi đen chưa; icon khay đang bật; API key đã Test thành công hoặc dùng Google Free.</div>
+            <div class="card"><strong>Popup không hiện</strong> Thử bấm lại phím tắt; đóng app trùng phím tắt khác; mở Cài đặt xem phím tắt còn đúng không.</div>
+            <div class="card"><strong>App tự tắt</strong> Gửi file log cho người hỗ trợ (mục dưới). Ghi nhớ thao tác vừa làm trước khi tắt.</div>
+        </div>
+        <h3>Gửi file log</h3>
+        <p>Mở File Explorer, dán đường dẫn sau vào thanh địa chỉ rồi Enter:</p>
+        <p><kbd>%LOCALAPPDATA%\DirectTrans\logs</kbd></p>
+        <p>Ví dụ đầy đủ: <code>C:\Users\TenBan\AppData\Local\DirectTrans\logs</code> — gửi file <code>.log</code> mới nhất kèm mô tả ngắn.</p>
+
+        <footer>© DirectTrans — Hướng dẫn người dùng (offline).</footer>
+    </main>
+</div>
+
+<div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Zoom" hidden>
+    <div class="lightbox-backdrop js-lightbox-close" tabindex="-1"></div>
+    <p class="lightbox-hint"><kbd>Esc</kbd> Esc đóng · click nền để thoát</p>
+    <div class="lightbox-panel">
+        <img id="lightbox-img" src="" alt="" />
+        <p id="lightbox-cap" class="lightbox-cap"></p>
+    </div>
+</div>
+
+<script>
+(function () {
+    var lb = document.getElementById("lightbox");
+    var lbImg = document.getElementById("lightbox-img");
+    var lbCap = document.getElementById("lightbox-cap");
+    var lastFocus = null;
+
+    function openLightbox(src, alt, caption) {
+        lastFocus = document.activeElement;
+        lbImg.src = src;
+        lbImg.alt = alt || "";
+        lbCap.textContent = caption || alt || "";
+        lb.classList.add("is-open");
+        lb.removeAttribute("hidden");
+        document.body.style.overflow = "hidden";
+    }
+
+    function closeLightbox() {
+        lb.classList.remove("is-open");
+        lb.setAttribute("hidden", "");
+        lbImg.removeAttribute("src");
+        document.body.style.overflow = "";
+        if (lastFocus && lastFocus.focus) lastFocus.focus();
+    }
+
+    document.querySelectorAll(".js-lightbox").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            var img = btn.querySelector("img");
+            if (!img) return;
+            openLightbox(img.src, img.alt, btn.getAttribute("data-caption") || "");
+        });
+    });
+
+    lb.querySelectorAll(".js-lightbox-close").forEach(function (el) {
+        el.addEventListener("click", closeLightbox);
+    });
+
+    document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && lb.classList.contains("is-open")) {
+            e.preventDefault();
+            closeLightbox();
+        }
+    });
+})();
+</script>
+</body>
+</html>

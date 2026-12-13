@@ -408,13 +408,21 @@ class QtSettingsWindow(QWidget):
             self._theme_combo.setCurrentIndex(idx)
             self._theme_combo.blockSignals(False)
 
+    def _resolve_manual_path(self, base: str) -> str:
+        lang = getattr(self, "current_lang", None) or self.config.data.get("ui_language", "en")
+        assets = os.path.join(base, "assets")
+        for code in (lang, "en"):
+            candidate = os.path.join(assets, f"user_manual.{code}.html")
+            if os.path.exists(candidate):
+                return candidate
+        return os.path.join(assets, "user_manual.html")
+
     def _open_manual(self):
         if getattr(sys, "frozen", False):
             base = sys._MEIPASS
-            manual_path = os.path.join(base, "assets", "user_manual.html")
         else:
             base = os.path.dirname(os.path.dirname(os.path.dirname(__file__)))
-            manual_path = os.path.join(base, "assets", "user_manual.html")
+        manual_path = self._resolve_manual_path(base)
         if os.path.exists(manual_path):
             try:
                 os.startfile(manual_path)
