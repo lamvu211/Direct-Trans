@@ -187,7 +187,10 @@ class TestUiQaFixes(unittest.TestCase):
         self.assertEqual(QGuiApplication.clipboard().text(), "")
         popup.close()
 
-    def test_popup_copy_uses_translated_text_only(self):
+    @patch("clipboard_util.ClipboardUtil._write_clipboard")
+    def test_popup_copy_uses_translated_text_only(self, write_clipboard):
+        import win32con
+
         popup = QtPopupWindow(config=self.config)
         popup.show(
             translated_text="Hello world",
@@ -198,7 +201,9 @@ class TestUiQaFixes(unittest.TestCase):
         popup.text_widget.setPlainText("stale widget text")
         popup._copy()
         self.app.processEvents()
-        self.assertEqual(QGuiApplication.clipboard().text(), "Hello world")
+        write_clipboard.assert_called_once()
+        payload = write_clipboard.call_args[0][0]
+        self.assertEqual(payload[win32con.CF_UNICODETEXT], "Hello world")
         popup.close()
 
     def test_issue_08_popup_esc_key_and_stay_on_top(self):

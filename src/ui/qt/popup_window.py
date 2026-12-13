@@ -1549,7 +1549,17 @@ class QtPopupWindow:
         if self._state != STATE_READY or not self.translated_text or not _is_qt_valid(self.copy_btn):
             return
         t = self._t()
-        QGuiApplication.clipboard().setText(self.translated_text)
+        from contextlib import nullcontext
+
+        import win32con
+        from clipboard_util import ClipboardUtil
+
+        lock = self._clipboard_lock
+        ctx = lock if lock is not None else nullcontext()
+        with ctx:
+            ClipboardUtil._write_clipboard(
+                {win32con.CF_UNICODETEXT: self.translated_text}
+            )
         self.copy_btn.setText(t["copied_feedback"])
         self._stop_copy_reset_timer()
         parent = self.window if _is_qt_valid(self.window) else (

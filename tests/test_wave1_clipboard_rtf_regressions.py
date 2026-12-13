@@ -96,6 +96,22 @@ class TestClipboardReadFailure(unittest.TestCase):
         self.assertEqual(len(payload), (len(text) + 1) * 2)
         self.assertTrue(payload.endswith(b"\x00\x00"))
 
+    @patch("win32_clipboard_alloc.ctypes.memmove")
+    @patch("win32_clipboard_alloc._user32")
+    @patch("win32_clipboard_alloc._kernel32")
+    def test_alloc_frees_on_set_failure(self, k32, u32, _memmove):
+        import ctypes
+        from win32_clipboard_alloc import set_clipboard_data_owned
+
+        handle = ctypes.c_void_p(0x1000)
+        k32.GlobalAlloc.return_value = handle
+        k32.GlobalLock.return_value = ctypes.c_void_p(0x2000)
+        k32.GlobalUnlock.return_value = 0
+        u32.SetClipboardData.return_value = 0
+        with self.assertRaises(OSError):
+            set_clipboard_data_owned(win32con.CF_UNICODETEXT, b"a\x00")
+        k32.GlobalFree.assert_called_once_with(handle)
+
     def test_slim_backup_drops_ansi_when_unicode_present(self):
         data = {
             win32con.CF_UNICODETEXT: "hello",
