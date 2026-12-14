@@ -26,13 +26,11 @@ from translation_errors import infer_error_code, user_message_for_translation_er
 from updater import _parse_version, _run_update_check
 
 
-class TestThreadLocalSession(unittest.TestCase):
-    """Issue #8: thread-local requests.Session isolation."""
+class TestSharedSession(unittest.TestCase):
+    """Shared requests.Session across threads with safe reset and close."""
 
     @patch("translator.requests.Session")
-    def test_sessions_isolated_per_thread_and_reset_does_not_close_other_thread(
-        self, mock_session_cls
-    ):
+    def test_threads_share_one_session_and_reset_replaces_it(self, mock_session_cls):
         created = []
 
         def make_session():
@@ -45,29 +43,102 @@ class TestThreadLocalSession(unittest.TestCase):
         t = GeminiTranslator()
         barrier = threading.Barrier(2)
         results = {}
+        lock = threading.Lock()
 
-        def worker(name, do_reset):
-            s = t._get_session()
-            results[name] = s
-            barrier.wait(timeout=5)
-            if do_reset:
-                t._reset_session()
+        def worker(name):
+            with t._session_lock:
+                s = t._get_session()
+            with lock:
+                results[name] = s
             barrier.wait(timeout=5)
 
-        th1 = threading.Thread(target=worker, args=("t1", True))
-        th2 = threading.Thread(target=worker, args=("t2", False))
+        th1 = threading.Thread(target=worker, args=("t1",))
+        th2 = threading.Thread(target=worker, args=("t2",))
         th1.start()
         th2.start()
         th1.join(timeout=5)
         th2.join(timeout=5)
 
-        self.assertIsNot(results["t1"], results["t2"])
-        results["t1"].close.assert_called_once()
-        results["t2"].close.assert_not_called()
+        self.assertIs(results["t1"], results["t2"])
+        self.assertEqual(len(created), 1)
 
-        # App shutdown closes remaining sessions
+        t._reset_session()
+        created[0].close.assert_called_once()
+
+        with t._session_lock:
+            new_session = t._get_session()
+        self.assertIsNot(new_session, results["t1"])
+        self.assertEqual(len(created), 2)
+
         t.close()
-        results["t2"].close.assert_called_once()
+        created[1].close.assert_called_once()
+        self.assertIsNone(t._session)
+
+    @patch("translator.requests.Session")
+    def test_connection_error_replaces_session_and_next_request_succeeds(self, mock_session_cls):
+        import requests
+
+        created = []
+
+        ok_resp = MagicMock()
+        ok_resp.status_code = 200
+        ok_resp.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": "Hi"}]}}]
+        }
+
+        def make_session():
+            s = MagicMock(name=f"session_{len(created)}")
+            if not created:
+                s.post.side_effect = requests.exceptions.ConnectionError("broken pipe")
+            else:
+                s.post.return_value = ok_resp
+            created.append(s)
+            return s
+
+        mock_session_cls.side_effect = make_session
+
+        t = GeminiTranslator()
+
+        with self.assertRaises(TranslationError) as ctx:
+            t.translate("Hi", "English", "en", api_key="k", model="gemini-pro")
+        self.assertEqual(ctx.exception.code, "NETWORK")
+        created[0].close.assert_called()
+
+        res = t.translate("Hi", "English", "en", api_key="k", model="gemini-pro")
+        self.assertEqual(res.text, "Hi")
+        self.assertEqual(len(created), 2)
+
+        threads_ok = []
+        barrier = threading.Barrier(2)
+
+        def threaded_ok():
+            with t._session_lock:
+                threads_ok.append(t._get_session())
+            barrier.wait(timeout=5)
+            res2 = t.translate("Hi", "English", "en", api_key="k", model="gemini-pro")
+            self.assertEqual(res2.text, "Hi")
+
+        th1 = threading.Thread(target=threaded_ok)
+        th2 = threading.Thread(target=threaded_ok)
+        th1.start()
+        th2.start()
+        th1.join(timeout=10)
+        th2.join(timeout=10)
+        self.assertIs(threads_ok[0], threads_ok[1])
+
+    @patch("translator.requests.Session")
+    def test_timeout_still_raises_timeout_code(self, mock_session_cls):
+        import requests
+
+        mock_session = MagicMock()
+        mock_session_cls.return_value = mock_session
+        mock_session.post.side_effect = requests.exceptions.Timeout("slow")
+
+        t = GeminiTranslator()
+        with self.assertRaises(TranslationError) as ctx:
+            t.translate("Hi", "English", "en", api_key="k", model="gemini-pro")
+        self.assertEqual(ctx.exception.code, "TIMEOUT")
+        mock_session.close.assert_not_called()
 
 
 class TestConfigSecurityAndDurability(unittest.TestCase):

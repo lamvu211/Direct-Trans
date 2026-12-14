@@ -4,7 +4,6 @@ translator.py - Translation backends (Gemini, Groq, NVIDIA NIM, Google Free).
 
 import re
 import threading
-import weakref
 import urllib.parse
 import requests
 import logging
@@ -212,9 +211,8 @@ class TranslationBackend(ABC):
 
 class BaseHTTPTranslator(TranslationBackend):
     def __init__(self):
-        self._local = threading.local()
-        self._sessions_lock = threading.Lock()
-        self._sessions: set[requests.Session] = set()
+        self._session_lock = threading.Lock()
+        self._session: requests.Session | None = None
 
     @staticmethod
     def _close_session(session: requests.Session) -> None:
@@ -223,46 +221,46 @@ class BaseHTTPTranslator(TranslationBackend):
         except Exception:
             pass
 
-    def _track_session(self, session: requests.Session) -> None:
-        with self._sessions_lock:
-            self._sessions.add(session)
+    @staticmethod
+    def _build_http_adapter() -> HTTPAdapter:
+        return HTTPAdapter(
+            pool_connections=4,
+            pool_maxsize=8,
+            max_retries=urllib3.util.Retry(
+                total=2,
+                connect=2,
+                read=1,
+                backoff_factor=0.3,
+                status_forcelist=(502, 503, 504),
+                allowed_methods=None,
+            ),
+        )
 
-        def _finalize(sess: requests.Session = session) -> None:
-            self._close_session(sess)
-            with self._sessions_lock:
-                self._sessions.discard(sess)
-
-        weakref.finalize(threading.current_thread(), _finalize)
-
-    def _get_session(self) -> requests.Session:
-        session = getattr(self._local, "session", None)
-        if session is None:
-            session = requests.Session()
-            adapter = HTTPAdapter(
-                pool_connections=4,
-                pool_maxsize=8,
-                max_retries=urllib3.util.Retry(total=0),
-            )
-            session.mount("https://", adapter)
-            session.mount("http://", adapter)
-            self._local.session = session
-            self._track_session(session)
+    def _create_session(self) -> requests.Session:
+        session = requests.Session()
+        adapter = self._build_http_adapter()
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
         return session
 
+    def _get_session(self) -> requests.Session:
+        """Return the shared session; caller must hold ``_session_lock``."""
+        if self._session is None:
+            self._session = self._create_session()
+        return self._session
+
     def close(self) -> None:
-        self._local.session = None
-        with self._sessions_lock:
-            sessions = list(self._sessions)
-            self._sessions.clear()
-        for session in sessions:
+        with self._session_lock:
+            session = self._session
+            self._session = None
+        if session is not None:
             self._close_session(session)
 
     def _reset_session(self) -> None:
-        session = getattr(self._local, "session", None)
-        self._local.session = None
+        with self._session_lock:
+            session = self._session
+            self._session = None
         if session is not None:
-            with self._sessions_lock:
-                self._sessions.discard(session)
             self._close_session(session)
 
     @staticmethod
@@ -285,18 +283,19 @@ class BaseHTTPTranslator(TranslationBackend):
         timeout: float = 12,
     ):
         try:
-            session = self._get_session()
-            if method == "post":
-                if form_data is not None:
-                    resp = session.post(
-                        url, headers=headers, data=form_data, params=params, timeout=timeout
-                    )
+            with self._session_lock:
+                session = self._get_session()
+                if method == "post":
+                    if form_data is not None:
+                        resp = session.post(
+                            url, headers=headers, data=form_data, params=params, timeout=timeout
+                        )
+                    else:
+                        resp = session.post(
+                            url, headers=headers, json=json_payload, params=params, timeout=timeout
+                        )
                 else:
-                    resp = session.post(
-                        url, headers=headers, json=json_payload, params=params, timeout=timeout
-                    )
-            else:
-                resp = session.get(url, headers=headers, params=params, timeout=timeout)
+                    resp = session.get(url, headers=headers, params=params, timeout=timeout)
             resp.raise_for_status()
             return resp.json()
         except requests.exceptions.HTTPError as e:
@@ -316,7 +315,11 @@ class BaseHTTPTranslator(TranslationBackend):
             )
         except requests.exceptions.Timeout as e:
             raise TranslationError(_sanitize_error_message(f"Timeout: {e}"), code="TIMEOUT")
-        except requests.exceptions.ConnectionError as e:
+        except (
+            requests.exceptions.ConnectionError,
+            requests.exceptions.ChunkedEncodingError,
+            requests.exceptions.SSLError,
+        ) as e:
             self._reset_session()
             raise TranslationError(_sanitize_error_message(f"Network error: {e}"), code="NETWORK")
         except ValueError as e:

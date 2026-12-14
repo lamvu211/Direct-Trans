@@ -52,9 +52,9 @@ function Stop-SmokeDirectTrans([string]$RootDir) {
 }
 
 function Invoke-InnoWait([string]$ExePath, [string[]]$ArgList) {
-    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $ExePath
-    foreach ($a in $ArgList) { [void]$psi.ArgumentList.Add($a) }
+    $psi.Arguments = ($ArgList -join ' ')
     $psi.UseShellExecute = $false
     $p = [System.Diagnostics.Process]::Start($psi)
     $ok = $p.WaitForExit(120000)
@@ -288,9 +288,9 @@ try {
 
     # 4. /SILENTUPDATE=1 epoch fence (superseded) & launcher_locked & valid commit
     $UpdatesDir = Join-Path $LocalAppData "DirectTrans\updates"
-    $CoordFt = (Get-Process -Id $PID).StartTime.ToFileTimeUtc()
-    $CoordHi = [uint32]([uint64]$CoordFt -shr 32)
-    $CoordLo = [uint32]([uint64]$CoordFt -band [uint64]0xFFFFFFFFUL)
+    $CoordFt = [uint64][long](Get-Process -Id $PID).StartTime.ToFileTimeUtc()
+    $CoordHi = [uint32]([Math]::Floor($CoordFt / [uint64]4294967296))
+    $CoordLo = [uint32]($CoordFt % [uint64]4294967296)
     $CoordStart = "${CoordHi}:${CoordLo}"
 
     # 4a: superseded attempt (epoch 9 vs active 10)

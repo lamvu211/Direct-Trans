@@ -136,25 +136,37 @@ class TestFrozenAutostart(unittest.TestCase):
 
 class TestTranslatorSessionDiscard(unittest.TestCase):
     @patch("translator.requests.Session")
-    def test_finalize_discards_session(self, mock_session_cls):
+    def test_close_clears_shared_session(self, mock_session_cls):
         from translator import GeminiTranslator
 
-        mock_session_cls.return_value = MagicMock()
-        callbacks = []
-
-        def capture_finalize(_thread, fn):
-            callbacks.append(fn)
-            return MagicMock()
-
-        with patch("translator.weakref.finalize", side_effect=capture_finalize):
-            t = GeminiTranslator()
+        mock_session = MagicMock()
+        mock_session_cls.return_value = mock_session
+        t = GeminiTranslator()
+        with t._session_lock:
             t._get_session()
-        self.assertEqual(len(callbacks), 1)
-        with t._sessions_lock:
-            self.assertEqual(len(t._sessions), 1)
-        callbacks[0]()
-        with t._sessions_lock:
-            self.assertEqual(len(t._sessions), 0)
+        self.assertIs(t._session, mock_session)
+        t.close()
+        mock_session.close.assert_called_once()
+        self.assertIsNone(t._session)
+
+    @patch("translator.requests.Session")
+    def test_reset_discards_session_before_close(self, mock_session_cls):
+        from translator import GeminiTranslator
+
+        sessions = [MagicMock(name="s1"), MagicMock(name="s2")]
+
+        def make_session():
+            return sessions.pop(0)
+
+        mock_session_cls.side_effect = make_session
+        t = GeminiTranslator()
+        with t._session_lock:
+            first = t._get_session()
+        t._reset_session()
+        first.close.assert_called_once()
+        with t._session_lock:
+            replacement = t._get_session()
+        self.assertIsNot(replacement, first)
 
 
 class TestClipboardUc(unittest.TestCase):
