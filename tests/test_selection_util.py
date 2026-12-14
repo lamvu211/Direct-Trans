@@ -13,6 +13,7 @@ from selection_util import (
     GUITHREADINFO,
     _foreground_focus_hwnd,
     capture_selection,
+    focus_window_for_paste,
     is_em_edit_hwnd,
     restore_selection,
     user32,
@@ -93,6 +94,88 @@ class TestSelectionUtil(unittest.TestCase):
         self.assertEqual(prepare_text_selection_for_paste(state_zalo, 'hello'), 'none')
         state_wechat = {'focus_hwnd': 1, 'em_selection': False, 'fg_process': 'weixin.exe'}
         self.assertEqual(prepare_text_selection_for_paste(state_wechat, 'hello'), 'none')
+
+    def test_focus_window_for_paste_already_foreground_skips_win32_and_sleep(self):
+        target = 0x10040
+        with patch.object(user32, "GetForegroundWindow", return_value=target):
+            with patch("selection_util.win32gui.IsWindow", return_value=True):
+                with patch("selection_util.win32gui.IsIconic", return_value=False):
+                    with patch.object(user32, "SetForegroundWindow") as sfw:
+                        with patch("selection_util.time.sleep") as sleep:
+                            with patch(
+                                "selection_util._foreground_focus_hwnd", return_value=target
+                            ):
+                                result = focus_window_for_paste(target)
+        sfw.assert_not_called()
+        sleep.assert_not_called()
+        self.assertEqual(result, target)
+
+    def test_focus_window_for_paste_already_foreground_masks_hwnd_bits(self):
+        target = 0xFFFFFFFF80010040
+        fg_masked = 0x80010040
+        with patch.object(user32, "GetForegroundWindow", return_value=fg_masked):
+            with patch("selection_util.win32gui.IsWindow", return_value=True):
+                with patch("selection_util.win32gui.IsIconic", return_value=False):
+                    with patch.object(user32, "SetForegroundWindow") as sfw:
+                        with patch("selection_util.time.sleep") as sleep:
+                            with patch(
+                                "selection_util._foreground_focus_hwnd", return_value=target
+                            ):
+                                focus_window_for_paste(target)
+        sfw.assert_not_called()
+        sleep.assert_not_called()
+
+    def test_focus_window_for_paste_different_foreground_sets_and_sleeps(self):
+        target = 0x10040
+        with patch.object(user32, "GetForegroundWindow", return_value=0x20040):
+            with patch("selection_util.win32gui.IsWindow", return_value=True):
+                with patch("selection_util.win32gui.IsIconic", return_value=False):
+                    with patch.object(user32, "AllowSetForegroundWindow", return_value=1):
+                        with patch.object(user32, "SetForegroundWindow", return_value=1) as sfw:
+                            with patch(
+                                "selection_util._window_thread_id", return_value=1
+                            ):
+                                with patch.object(
+                                    ctypes.windll.kernel32,
+                                    "GetCurrentThreadId",
+                                    return_value=1,
+                                ):
+                                    with patch("selection_util.time.sleep") as sleep:
+                                        with patch(
+                                            "selection_util._foreground_focus_hwnd",
+                                            return_value=target,
+                                        ):
+                                            focus_window_for_paste(target)
+        sfw.assert_called()
+        sleep.assert_called_once_with(0.12)
+
+    def test_focus_window_for_paste_iconic_uses_full_path(self):
+        target = 0x10040
+        with patch.object(user32, "GetForegroundWindow", return_value=target):
+            with patch("selection_util.win32gui.IsWindow", return_value=True):
+                with patch("selection_util.win32gui.IsIconic", return_value=True):
+                    with patch("selection_util.win32gui.ShowWindow") as show:
+                        with patch.object(user32, "AllowSetForegroundWindow", return_value=1):
+                            with patch.object(
+                                user32, "SetForegroundWindow", return_value=1
+                            ) as sfw:
+                                with patch(
+                                    "selection_util._window_thread_id", return_value=1
+                                ):
+                                    with patch.object(
+                                        ctypes.windll.kernel32,
+                                        "GetCurrentThreadId",
+                                        return_value=1,
+                                    ):
+                                        with patch("selection_util.time.sleep") as sleep:
+                                            with patch(
+                                                "selection_util._foreground_focus_hwnd",
+                                                return_value=target,
+                                            ):
+                                                focus_window_for_paste(target)
+        show.assert_called_once()
+        sfw.assert_called()
+        sleep.assert_called_once_with(0.12)
 
     def test_safe_clipboard_formats(self):
         import win32con

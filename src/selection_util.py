@@ -259,39 +259,46 @@ def focus_window_for_paste(
     use_attach = not is_wechat_process(proc)
 
     if target_hwnd and win32gui.IsWindow(target_hwnd):
-        try:
-            user32.AllowSetForegroundWindow(ctypes.c_uint(-1).value)
-        except Exception:
-            pass
-        try:
-            if win32gui.IsIconic(target_hwnd):
-                win32gui.ShowWindow(target_hwnd, 9)  # SW_RESTORE
-        except Exception:
-            pass
-
-        cur_tid = kernel32.GetCurrentThreadId()
-        target_tid = _window_thread_id(target_hwnd)
-        attached = False
-        try:
-            if use_attach and focus and is_em_edit_hwnd(focus):
-                if target_tid and target_tid != cur_tid:
-                    attached = bool(user32.AttachThreadInput(cur_tid, target_tid, True))
-                user32.SetForegroundWindow(target_hwnd)
-                user32.SetFocus(focus)
-            else:
-                user32.SetForegroundWindow(target_hwnd)
-        except Exception:
+        fg = user32.GetForegroundWindow()
+        already_foreground = (
+            bool(fg)
+            and (int(fg) & 0xFFFFFFFF) == (int(target_hwnd) & 0xFFFFFFFF)
+            and not win32gui.IsIconic(target_hwnd)
+        )
+        if not already_foreground:
             try:
-                user32.SetForegroundWindow(target_hwnd)
+                user32.AllowSetForegroundWindow(ctypes.c_uint(-1).value)
             except Exception:
                 pass
-        finally:
-            if attached:
+            try:
+                if win32gui.IsIconic(target_hwnd):
+                    win32gui.ShowWindow(target_hwnd, 9)  # SW_RESTORE
+            except Exception:
+                pass
+
+            cur_tid = kernel32.GetCurrentThreadId()
+            target_tid = _window_thread_id(target_hwnd)
+            attached = False
+            try:
+                if use_attach and focus and is_em_edit_hwnd(focus):
+                    if target_tid and target_tid != cur_tid:
+                        attached = bool(user32.AttachThreadInput(cur_tid, target_tid, True))
+                    user32.SetForegroundWindow(target_hwnd)
+                    user32.SetFocus(focus)
+                else:
+                    user32.SetForegroundWindow(target_hwnd)
+            except Exception:
                 try:
-                    user32.AttachThreadInput(cur_tid, target_tid, False)
+                    user32.SetForegroundWindow(target_hwnd)
                 except Exception:
                     pass
-        time.sleep(0.12)
+            finally:
+                if attached:
+                    try:
+                        user32.AttachThreadInput(cur_tid, target_tid, False)
+                    except Exception:
+                        pass
+            time.sleep(0.12)
 
     if not focus:
         focus = _foreground_focus_hwnd()
