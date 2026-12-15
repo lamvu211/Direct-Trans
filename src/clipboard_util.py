@@ -401,7 +401,7 @@ class ClipboardUtil:
         seq_before = user32.GetClipboardSequenceNumber()
 
         # Backup current clipboard (safe formats only)
-        backup_dict, _ = ClipboardUtil._read_clipboard()
+        backup_dict, _ = ClipboardUtil._read_clipboard(fg_process=fg_process)
 
         ClipboardUtil._copy_selection_to_clipboard()
 
@@ -418,7 +418,9 @@ class ClipboardUtil:
                 break
 
         if changed:
-            current_dict, clipboard_hints = ClipboardUtil._read_clipboard()
+            current_dict, clipboard_hints = ClipboardUtil._read_clipboard(
+                fg_process=fg_process
+            )
             txt = ""
             if current_dict is not None:
                 txt = current_dict.get(win32con.CF_UNICODETEXT, "")
@@ -441,7 +443,9 @@ class ClipboardUtil:
                     time.sleep(_CLIPBOARD_SEQUENCE_POLL_INTERVAL)
                     if user32.GetClipboardSequenceNumber() != seq_retry:
                         break
-                retry_dict, clipboard_hints = ClipboardUtil._read_clipboard()
+                retry_dict, clipboard_hints = ClipboardUtil._read_clipboard(
+                    fg_process=fg_process
+                )
                 retry_txt = (
                     retry_dict.get(win32con.CF_UNICODETEXT, "")
                     if retry_dict is not None
@@ -508,15 +512,16 @@ class ClipboardUtil:
                 original_text, translated_text
             )
 
-        # Backup current clipboard
-        backup_dict, _ = ClipboardUtil._read_clipboard()
-
-        write_dict = {}
         fg_process = (selection_state or {}).get("fg_process")
         if not fg_process and target_hwnd:
             from selection_util import hwnd_process_basename
 
             fg_process = hwnd_process_basename(target_hwnd)
+
+        # Backup current clipboard
+        backup_dict, _ = ClipboardUtil._read_clipboard(fg_process=fg_process)
+
+        write_dict = {}
         use_unicode_only = ClipboardUtil.should_prefer_unicode_paste(
             clipboard_hints,
             original_text,
@@ -648,13 +653,47 @@ class ClipboardUtil:
         return False
 
     @staticmethod
-    def _read_clipboard() -> tuple[dict | None, dict]:
+    def _clipboard_format_label(fmt: int) -> str:
+        try:
+            name = win32clipboard.GetClipboardFormatName(fmt)
+            if name:
+                return name
+        except Exception:
+            pass
+        if fmt == CF_RTF:
+            return "Rich Text Format"
+        if fmt == win32con.CF_UNICODETEXT:
+            return "CF_UNICODETEXT"
+        return f"fmt={fmt}"
+
+    @staticmethod
+    def _should_read_cf_rtf(fg_process: str | None, excel_like: bool) -> bool:
+        """Whether to call GetClipboardData(CF_RTF).
+
+        Excel cold-start copies publish CF_RTF that can hang ~30s and block Excel.
+        Word/PowerPoint need RTF for format-preserving replace. When foreground is
+        unknown, skip RTF to avoid the Excel hang; plain Unicode still translates.
+        """
+        if excel_like:
+            return False
+        proc = (fg_process or "").lower()
+        if proc == "excel.exe":
+            return False
+        if proc in ("winword.exe", "powerpnt.exe"):
+            return True
+        if not proc:
+            return False
+        return True
+
+    @staticmethod
+    def _read_clipboard(fg_process: str | None = None) -> tuple[dict | None, dict]:
         """Read safe clipboard payloads and detect Excel-like copies from format names.
 
         Returns ``(None, hints)`` when the clipboard could not be opened (distinct from empty).
         """
         data_dict = {}
         excel = False
+        format_ids: list[int] = []
         opened = False
         # Retry up to 5 times (total 50ms) to open clipboard if locked
         for i in range(5):
@@ -667,16 +706,29 @@ class ClipboardUtil:
                     logging.warning(f"Clipboard read failed (may be locked by another app): {e}")
                     return None, {"excel": False, "read_failed": True}
                 time.sleep(0.01)
-        
+
         try:
             fmt = 0
             while True:
                 fmt = win32clipboard.EnumClipboardFormats(fmt)
                 if fmt == 0:
                     break
+                format_ids.append(fmt)
                 if ClipboardUtil._excel_hint_from_format_id(fmt):
                     excel = True
+
+            read_rtf = ClipboardUtil._should_read_cf_rtf(fg_process, excel)
+            if not read_rtf and CF_RTF in format_ids:
+                logging.debug(
+                    "Skipping CF_RTF read (fg_process=%s, excel_like=%s).",
+                    fg_process,
+                    excel,
+                )
+
+            for fmt in format_ids:
                 if fmt not in ClipboardUtil._SAFE_FORMATS and fmt != CF_RTF:
+                    continue
+                if fmt == CF_RTF and not read_rtf:
                     continue
                 try:
                     data = win32clipboard.GetClipboardData(fmt)
@@ -685,8 +737,13 @@ class ClipboardUtil:
                     isolated = ClipboardUtil._isolate_clipboard_payload(fmt, data)
                     if isolated is not None:
                         data_dict[fmt] = isolated
-                except Exception:
-                    pass
+                except Exception as e:
+                    logging.warning(
+                        "Clipboard format %s (%s) read failed: %s",
+                        fmt,
+                        ClipboardUtil._clipboard_format_label(fmt),
+                        e,
+                    )
         except Exception as e:
             logging.warning(f"Error getting clipboard data: {e}")
         finally:
@@ -695,7 +752,7 @@ class ClipboardUtil:
                     win32clipboard.CloseClipboard()
                 except Exception:
                     pass
-            
+
         return ClipboardUtil._slim_clipboard_backup(data_dict), {
             "excel": excel,
             "read_failed": False,
