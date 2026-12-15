@@ -3,6 +3,8 @@
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -341,6 +343,85 @@ class PopupLockTests(unittest.TestCase):
         self.assertIsNotNone(popup.window)
         self.assertTrue(popup.window.isVisible())
         self.assertIn("paste failed", popup.text_widget.toPlainText())
+
+    def test_popup_translations_key_parity(self):
+        langs = QtPopupWindow.popup_translation_languages()
+        self.assertEqual(set(langs), {"vi", "en", "ko", "zh", "ja"})
+        reference = QtPopupWindow.popup_translation_keys("en")
+        for lang in langs:
+            with self.subTest(lang=lang):
+                self.assertEqual(QtPopupWindow.popup_translation_keys(lang), reference)
+
+    def test_replace_lock_on_failure_notifies_user(self):
+        from PySide6.QtWidgets import QMessageBox
+
+        self.config.set_popup_lock_enabled(True)
+        popup = QtPopupWindow(config=self.config)
+        popup.show(
+            translated_text="Hi",
+            target_lang="VI",
+            target_lang_code="vi",
+            original_hwnd=0x1000,
+            original_text="x",
+        )
+        self.app.processEvents()
+
+        def raise_error(*_args, **_kwargs):
+            raise RuntimeError("paste failed")
+
+        with patch(
+            "clipboard_util.ClipboardUtil.replace_selected_text",
+            side_effect=raise_error,
+        ), patch(
+            "threading.Thread",
+            side_effect=lambda target, daemon=True: PopupLockTests._run_sync(target),
+        ), patch.object(QMessageBox, "warning") as warn_mock:
+            popup._replace()
+        self.app.processEvents()
+        self.assertIsNone(popup.window)
+        warn_mock.assert_called_once()
+        self.assertIn("paste failed", str(warn_mock.call_args))
+
+    def test_replace_double_click_single_paste(self):
+        self.config.set_popup_lock_enabled(False)
+        popup = QtPopupWindow(config=self.config)
+        popup.show(
+            translated_text="Hi",
+            target_lang="VI",
+            target_lang_code="vi",
+            original_hwnd=0x1000,
+            original_text="x",
+        )
+        self.app.processEvents()
+        calls = []
+        started = threading.Event()
+
+        def track_replace(*_args, **_kwargs):
+            calls.append(1)
+            started.set()
+            time.sleep(0.2)
+
+        with patch(
+            "clipboard_util.ClipboardUtil.replace_selected_text",
+            side_effect=track_replace,
+        ):
+            popup._replace()
+            self.assertTrue(started.wait(timeout=1.0))
+            popup._replace()
+        deadline = time.time() + 2.0
+        while popup._replace_in_progress and time.time() < deadline:
+            self.app.processEvents()
+            time.sleep(0.05)
+        self.app.processEvents()
+        self.assertEqual(len(calls), 1)
+
+    def test_begin_retranslate_skips_deleted_widget(self):
+        popup = QtPopupWindow(config=self.config)
+        popup.show(translated_text="Hi", target_lang="EN", target_lang_code="en")
+        self.app.processEvents()
+        popup.text_widget = None
+        popup.begin_retranslate()
+        self.app.processEvents()
 
     def test_replace_does_not_restore_visible_when_lock_on(self):
         self.config.set_popup_lock_enabled(True)
