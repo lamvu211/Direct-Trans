@@ -121,10 +121,14 @@ class TestClipboardReadFailure(unittest.TestCase):
         self.assertIn(win32con.CF_UNICODETEXT, slim)
         self.assertNotIn(win32con.CF_TEXT, slim)
 
+    @patch(
+        "clipboard_util.ClipboardUtil._foreground_hwnd_matches",
+        return_value=True,
+    )
     @patch("clipboard_util.ClipboardUtil._write_clipboard")
     @patch("input_util.send_ctrl_v_keybd")
     @patch("clipboard_util.ClipboardUtil._read_clipboard", return_value=(None, {}))
-    def test_replace_skips_restore_when_read_failed(self, _read, _paste, write):
+    def test_replace_skips_restore_when_read_failed(self, _read, _paste, write, _fg):
         ClipboardUtil.replace_selected_text(
             "x", None, "en", original_text="y", target_hwnd=1
         )

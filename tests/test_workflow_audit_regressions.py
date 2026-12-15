@@ -81,6 +81,11 @@ class TestSelectionUtil25(unittest.TestCase):
 
 
 class TestExcelAlignSkip(unittest.TestCase):
+    @patch(
+        "clipboard_util.ClipboardUtil._foreground_hwnd_matches",
+        return_value=True,
+    )
+    @patch("clipboard_util.ClipboardUtil._write_clipboard", return_value=True)
     @patch("clipboard_util.ClipboardUtil.align_translated_line_structure")
     @patch("clipboard_util.ClipboardUtil._read_clipboard", return_value=({}, {}))
     @patch("input_util.send_ctrl_v_keybd")

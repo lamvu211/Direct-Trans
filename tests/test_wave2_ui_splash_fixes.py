@@ -46,9 +46,20 @@ class TestWave2UiSplashFixes(unittest.TestCase):
         if not self.config.get_hotkeys():
             self.config.data["hotkeys"] = list(self.config.DEFAULT_CONFIG["hotkeys"])
 
+    @classmethod
+    def tearDownClass(cls):
+        import gc
+
+        for p in list(QtPopupWindow.open_popups):
+            p.close()
+        if cls.app is not None:
+            cls.app.processEvents()
+        gc.collect()
+
     def tearDown(self):
         for p in list(QtPopupWindow.open_popups):
             p.close()
+        self.app.processEvents()
         QGuiApplication.clipboard().clear()
         self._cfg_patcher.stop()
         self._tmp.cleanup()
