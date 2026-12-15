@@ -1,5 +1,13 @@
 # Changelog
 
+## v3.1.9
+- **Backend & Config**: Restrict HTTP status retries to `GET`/`HEAD` (prevent duplicate POST charges/side effects); merge non-empty Roaming API keys into Local before retiring; ensure read-only migrated config files are made writable; protect `get_api_key` with config lock; preserve user-configured provider models across launches; guard duplicate `start_download` calls for the same version.
+- **Runtime & Update Pipeline**: Debounce hotkeys with latest-wins scheduling; abort Replace on target focus loss or clipboard write failure and log Replace errors; guard update check/download under lock with worker crash recovery, `started_event` timeout, and coordinator supersede reconciliation.
+- **Popup & UI**: Guard `retranslate`/`update_text` after popup teardown; complete `ko`/`zh`/`ja` Lock and truncated-banner translations; notify on Lock+Replace failure; guard against Replace double-click re-entry and duplicate close on success.
+- **Installer & Autostart**: Clean legacy portable `DirectTrans_v*.exe` `HKCU\...\Run` entries and terminate external legacy portable processes during interactive install; harden `autostart_util` and `smoke_install.ps1`.
+- **Clipboard / Excel**: Skip `GetClipboardData(CF_RTF)` for `excel.exe` and `excel_like` clipboards to avoid 30s Excel cold-start hangs; log `WARNING` and fall back gracefully on clipboard format read failures; pass `fg_process` consistently into clipboard read/replace.
+- **Build**: `APP_VERSION` **3.1.9**; primary installer **`DirectTrans-Setup_v3.1.9.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
+
 ## v3.1.8
 - **Clipboard / Office**: Skip `WM_COPY` for `Edit` controls when the foreground or focus process is `excel.exe`, `winword.exe`, or `powerpnt.exe` (prevents Excel's in-cell Edit surface from triggering OLE printer dialogs) and fall back to synthetic `Ctrl+C`, while keeping `WM_COPY` for non-Office Edit controls.
 - **Performance (v3.1.7)**: Shared locked HTTP keep-alive `requests.Session` pooling per translator backend instance with automatic session reset on dead-connection errors.
