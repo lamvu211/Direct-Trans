@@ -1024,42 +1024,58 @@ class DirectTransApp:
     @staticmethod
     def _parse_autostart_command(reg_value: str) -> tuple[str, str]:
         """Return (exe_path, remaining_args) from a Windows Run registry command line."""
-        val = (reg_value or "").strip()
-        if not val:
-            return "", ""
-        if val.startswith('"'):
-            end = val.find('"', 1)
-            if end != -1:
-                return val[1:end], val[end + 1:].strip()
-            return val[1:].strip(), ""
-        from constants import WINDOWS_AUTOSTART_ARG
-        if WINDOWS_AUTOSTART_ARG in val:
-            before, after = val.split(WINDOWS_AUTOSTART_ARG, 1)
-            return before.strip(), f"{WINDOWS_AUTOSTART_ARG} {after}".strip()
-        parts = val.split(None, 1)
-        return parts[0], (parts[1] if len(parts) > 1 else "")
+        from autostart_util import parse_autostart_command
+
+        return parse_autostart_command(reg_value)
 
     def _heal_auto_start_path(self):
-        """If auto-start is enabled, update registry to point to the current exe.
-        Ensures upgrading between versions keeps startup working.
-        """
+        """Clean legacy portable Run entries and keep installed autostart path healthy."""
         if not getattr(sys, 'frozen', False):
             return
-        if not self.config.is_auto_start():
-            return
+        auto_start_enabled = bool(self.config.is_auto_start())
         try:
             import winreg
-            with winreg.OpenKey(
-                winreg.HKEY_CURRENT_USER,
-                r"Software\Microsoft\Windows\CurrentVersion\Run",
-                0, winreg.KEY_READ
-            ) as key:
-                current_val, _ = winreg.QueryValueEx(key, "DirectTrans")
-
-            from autostart_util import resolve_autostart_target
+            from autostart_util import (
+                RUN_REG_SUBKEY,
+                RUN_REG_VALUE,
+                cleanup_legacy_autostart_in_key,
+                is_legacy_portable_exe,
+                resolve_autostart_target,
+            )
             from constants import WINDOWS_AUTOSTART_ARG
 
             expected_exe = resolve_autostart_target(sys.executable)
+            exclude_exe = expected_exe if auto_start_enabled else None
+
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                RUN_REG_SUBKEY,
+                0,
+                winreg.KEY_READ | winreg.KEY_SET_VALUE,
+            ) as key:
+                cleanup_legacy_autostart_in_key(key, exclude_exe=exclude_exe)
+                if not auto_start_enabled:
+                    try:
+                        current_val, _ = winreg.QueryValueEx(key, RUN_REG_VALUE)
+                    except FileNotFoundError:
+                        return
+                    registered_path, _ = self._parse_autostart_command(current_val)
+                    if registered_path and (
+                        os.path.normcase(os.path.normpath(registered_path))
+                        == os.path.normcase(os.path.normpath(expected_exe))
+                        or is_legacy_portable_exe(registered_path)
+                    ):
+                        try:
+                            winreg.DeleteValue(key, RUN_REG_VALUE)
+                            logging.info(
+                                "Removed stale auto-start registry entry while auto_start=False."
+                            )
+                        except FileNotFoundError:
+                            pass
+                    return
+
+                current_val, _ = winreg.QueryValueEx(key, RUN_REG_VALUE)
+
             registered_path, remainder = self._parse_autostart_command(current_val)
             needs_flag = WINDOWS_AUTOSTART_ARG not in remainder.split()
             path_mismatch = (
@@ -1075,8 +1091,9 @@ class DirectTransApp:
                 )
                 self.config.set_auto_start(True)
         except FileNotFoundError:
-            logging.info("Auto-start registry entry missing, re-creating.")
-            self.config.set_auto_start(True)
+            if auto_start_enabled:
+                logging.info("Auto-start registry entry missing, re-creating.")
+                self.config.set_auto_start(True)
         except Exception as e:
             logging.warning(f"Failed to heal auto-start path: {e}")
 

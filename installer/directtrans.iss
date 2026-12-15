@@ -682,7 +682,7 @@ end;
 function ParseAutostartCommand(const RegValue: String; var ExePath, Remainder: String): Boolean;
 var
   Val, UpperVal, Marker: String;
-  EndQuote, MarkerPos, SpacePos: Integer;
+  EndQuote, MarkerPos, ExePos, SpacePos: Integer;
 begin
   Result := False;
   ExePath := '';
@@ -709,6 +709,20 @@ begin
     Exit;
   end;
 
+  if (Length(UpperVal) >= 4) and (Copy(UpperVal, Length(UpperVal) - 3, 4) = '.exe') then begin
+    ExePath := Val;
+    Result := (ExePath <> '');
+    Exit;
+  end;
+
+  ExePos := Pos('.exe ', UpperVal);
+  if ExePos > 0 then begin
+    ExePath := Trim(Copy(Val, 1, ExePos + 3));
+    Remainder := Trim(Copy(Val, ExePos + 4, Length(Val)));
+    Result := (ExePath <> '');
+    Exit;
+  end;
+
   SpacePos := Pos(' ', Val);
   if SpacePos > 0 then begin
     ExePath := Trim(Copy(Val, 1, SpacePos - 1));
@@ -716,6 +730,74 @@ begin
   end else
     ExePath := Val;
   Result := (ExePath <> '');
+end;
+
+function IsDirectTransRunValueName(const Name: String): Boolean;
+begin
+  Result := (Pos('directtrans', Lowercase(Trim(Name))) = 1);
+end;
+
+function IsLegacyPortableDirectTransExe(const ExePath: String): Boolean;
+var
+  FileName: String;
+  Ch: Char;
+begin
+  Result := False;
+  FileName := Lowercase(ExtractFileName(Trim(ExePath)));
+  if Length(FileName) < 18 then Exit;
+  if Copy(FileName, 1, 13) <> 'directtrans_v' then Exit;
+  if Copy(FileName, Length(FileName) - 3, 4) <> '.exe' then Exit;
+  Ch := FileName[14];
+  Result := (Ch >= '0') and (Ch <= '9');
+end;
+
+procedure CleanupLegacyAutostartEntries();
+var
+  ValueNames: TArrayOfString;
+  I: Integer;
+  ValName, RegVal, ParsedExe, Remainder: String;
+begin
+  if not RegGetValueNames(HKEY_CURRENT_USER, RUN_REG_SUBKEY, ValueNames) then
+    Exit;
+  for I := 0 to GetArrayLength(ValueNames) - 1 do begin
+    ValName := ValueNames[I];
+    if not IsDirectTransRunValueName(ValName) then
+      Continue;
+    if not RegQueryStringValue(HKEY_CURRENT_USER, RUN_REG_SUBKEY, ValName, RegVal) then
+      Continue;
+    if not ParseAutostartCommand(RegVal, ParsedExe, Remainder) then
+      Continue;
+    if IsLegacyPortableDirectTransExe(ParsedExe) then begin
+      if RegDeleteValue(HKEY_CURRENT_USER, RUN_REG_SUBKEY, ValName) then
+        LogLine('Removed legacy portable HKCU Run entry [' + ValName + '] -> ' + RegVal)
+      else
+        LogLine('Failed to remove legacy portable HKCU Run entry [' + ValName + ']');
+    end;
+  end;
+end;
+
+procedure CloseLegacyPortableProcesses();
+var
+  TaskkillExe, Args: String;
+  ExecCode, WaitMs: Integer;
+  SelfPid: LongWord;
+begin
+  TaskkillExe := ExpandConstant('{sys}\taskkill.exe');
+  if not FileExists(TaskkillExe) then begin
+    LogLine('CloseLegacyPortableProcesses: taskkill.exe not found, skipping.');
+    Exit;
+  end;
+  SelfPid := GetCurrentProcessId();
+  Args := Format('/F /FI "IMAGENAME eq DirectTrans_v*" /FI "PID ne %u"', [SelfPid]);
+  if Exec(TaskkillExe, Args, '', SW_HIDE, ewWaitUntilTerminated, ExecCode) then begin
+    LogLine(Format('CloseLegacyPortableProcesses: taskkill exited with %d', [ExecCode]));
+    WaitMs := 0;
+    while IsSingleInstanceMutexHeld() and (WaitMs < 500) do begin
+      WinSleep(50);
+      WaitMs := WaitMs + 50;
+    end;
+  end else
+    LogLine('CloseLegacyPortableProcesses: failed to invoke taskkill.exe (ignored)');
 end;
 
 function ShouldEnableAutostartFromConfig(const DataDir, RoamingDir: String): Boolean;
@@ -1162,6 +1244,8 @@ var
 begin
   Result := '';
   NeedsRestart := False;
+  if GetParamVal('SILENTUPDATE', '0') <> '1' then
+    CloseLegacyPortableProcesses();
   if not ExecuteInstallTransaction(ErrMsg) then
     Result := ErrMsg;
   FlushInstallerLog();
@@ -1184,6 +1268,9 @@ begin
       else
         LogLine('config_migration_hook (--migrate-config) failed to execute');
     end;
+
+    // Always clean any DirectTrans* HKCU Run entries pointing to legacy DirectTrans_v*.exe
+    CleanupLegacyAutostartEntries();
 
     // Only set/update HKCU Run when preference auto_start is already true; otherwise remove stale entry pointing to {app}
     if ShouldEnableAutostartFromConfig(DataDir, RoamingDir) then begin

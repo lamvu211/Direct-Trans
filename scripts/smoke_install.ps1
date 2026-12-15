@@ -17,6 +17,8 @@ $RoamingAppData = Join-Path $SmokeRoot "Roaming"
 $StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\DirectTrans"
 $RunKeyPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $RunValueName = "DirectTrans"
+$LegacyExtraRunName = "DirectTrans_v2.0.18"
+$NonDirectTransRunName = "SmokeNonDirectTransApp"
 
 New-Item -ItemType Directory -Path $LocalAppData, $RoamingAppData -Force | Out-Null
 
@@ -83,16 +85,25 @@ function Invoke-UninstallWait([string]$UninsExePath, [string[]]$ArgList, [string
 $Results = [System.Collections.Generic.List[string]]::new()
 
 try {
-    # 1. Seed v2 Roaming config with auto_start=false to verify migration hook & AC-I16
+    # 1. Seed v2 Roaming config with auto_start=false + legacy HKCU Run entries + running external portable DirectTrans_v2.0.19.exe
     $RoamingCfgDir = Join-Path $RoamingAppData "DirectTrans"
     New-Item -ItemType Directory -Path $RoamingCfgDir -Force | Out-Null
     $RoamingCfgPath = Join-Path $RoamingCfgDir "config.json"
     $RoamingJson = '{"translation_provider":"groq","auto_start":false,"api_keys":{"groq":"dpapi:deadbeef"},"hotkeys":[]}'
     [System.IO.File]::WriteAllText($RoamingCfgPath, $RoamingJson, [System.Text.UTF8Encoding]::new($false))
 
-    if ($HadRunBefore) {
-        Remove-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName -ErrorAction SilentlyContinue
-    }
+    $ExternalPortableDir = Join-Path $SmokeRoot "Downloads"
+    New-Item -ItemType Directory -Path $ExternalPortableDir -Force | Out-Null
+    $ExternalPortableExe = Join-Path $ExternalPortableDir "DirectTrans_v2.0.19.exe"
+    Copy-Item -LiteralPath (Join-Path $env:SystemRoot "System32\waitfor.exe") -Destination $ExternalPortableExe -Force
+    $ExternalPortableProc = Start-Process -FilePath $ExternalPortableExe -ArgumentList @("/T", "60", "DTSmokePortable") -PassThru
+    Start-Sleep -Milliseconds 300
+    Assert-True (-not $ExternalPortableProc.HasExited) "Fake portable DirectTrans_v2.0.19.exe failed to stay alive before install"
+
+    New-Item -Path $RunKeyPath -Force | Out-Null
+    Set-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName -Value "`"$ExternalPortableExe`" --windows-autostart"
+    Set-ItemProperty -LiteralPath $RunKeyPath -Name $LegacyExtraRunName -Value "`"$SmokeRoot\Desktop\DirectTrans_v2.0.18.exe`""
+    Set-ItemProperty -LiteralPath $RunKeyPath -Name $NonDirectTransRunName -Value '"C:\Windows\System32\notepad.exe"'
 
     # Install #1 (clean per-user install)
     $Log1 = Join-Path $SmokeRoot "install1.log"
@@ -101,6 +112,8 @@ try {
         "/DIR=$InstallDir", "/LOGFILE=$Log1"
     )
     Assert-True ($rc1 -eq 0) "Install #1 exited with $rc1"
+    $ExternalPortableProc.Refresh()
+    Assert-True $ExternalPortableProc.HasExited "Installer did not terminate running external DirectTrans_v2.0.19.exe"
 
     $RootLauncher = Join-Path $InstallDir "dtlauncher.exe"
     $CurrentPath = Join-Path $InstallDir "current.json"
@@ -138,11 +151,15 @@ try {
     Assert-True (-not [string]::IsNullOrWhiteSpace($MigObj.backup_path) -and (Test-Path -LiteralPath $MigObj.backup_path)) "migration.json backup_path missing on disk"
     Assert-True (Test-Path -LiteralPath $RoamingCfgPath) "Roaming source was not preserved"
 
-    # Verify HKCU Run NOT created when auto_start=false
+    # Verify legacy portable HKCU Run entries removed when auto_start=false, while unrelated Run entry kept
     $RunAfter1 = Get-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName -ErrorAction SilentlyContinue
-    Assert-True ($null -eq $RunAfter1) "HKCU Run must NOT be created when auto_start=false"
+    Assert-True ($null -eq $RunAfter1) "HKCU Run DirectTrans pointing to DirectTrans_v2.0.19.exe must be deleted when auto_start=false"
+    $ExtraRunAfter1 = Get-ItemProperty -LiteralPath $RunKeyPath -Name $LegacyExtraRunName -ErrorAction SilentlyContinue
+    Assert-True ($null -eq $ExtraRunAfter1) "Legacy HKCU Run $LegacyExtraRunName must be deleted when auto_start=false"
+    $OtherRunAfter1 = Get-ItemProperty -LiteralPath $RunKeyPath -Name $NonDirectTransRunName -ErrorAction SilentlyContinue
+    Assert-True ($null -ne $OtherRunAfter1 -and $OtherRunAfter1.$NonDirectTransRunName -eq '"C:\Windows\System32\notepad.exe"') "Non-DirectTrans HKCU Run entry must NOT be deleted"
     Assert-True (Test-Path -LiteralPath (Join-Path $StartMenuDir "DirectTrans.lnk")) "Start Menu shortcut missing"
-    $Results.Add("[PASS] Install #1 + migration hook + immutable gen1=$Gen1Name + HKCU Run omitted (auto_start=false)")
+    $Results.Add("[PASS] Install #1 + killed external DirectTrans_v2.0.19.exe + cleaned legacy HKCU Run (auto_start=false) + immutable gen1=$Gen1Name")
 
     # 2. Launcher smoke: gate pass + spawn child + exit-after-spawn + mutexes free + gate blocks
     # Use a safe standalone Windows binary (timeout/waitfor) as generation DirectTrans.exe in a parallel smoke root
@@ -266,6 +283,10 @@ try {
     $LocalCfg.auto_start = $true
     [System.IO.File]::WriteAllText($LocalCfgPath, ($LocalCfg | ConvertTo-Json -Depth 5), [System.Text.UTF8Encoding]::new($false))
 
+    # Re-seed legacy portable Run entries to verify auto_start=true replaces DirectTrans and cleans DirectTrans_v2.0.18
+    Set-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName -Value "`"$ExternalPortableExe`" --windows-autostart"
+    Set-ItemProperty -LiteralPath $RunKeyPath -Name $LegacyExtraRunName -Value "`"$SmokeRoot\Desktop\DirectTrans_v2.0.18.exe`""
+
     $Log2 = Join-Path $SmokeRoot "install2.log"
     $rc2 = Invoke-InnoWait $SetupExe @(
         "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
@@ -284,7 +305,11 @@ try {
     $RunAfter2 = (Get-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName).$RunValueName
     $ExpectedRun = "`"$RootLauncher`" --windows-autostart"
     Assert-True ($RunAfter2 -eq $ExpectedRun) "HKCU Run expected '$ExpectedRun', got '$RunAfter2'"
-    $Results.Add("[PASS] Reinstall immutable gen2=$Gen2Name (prev=$Gen1Name) + HKCU Run set ($ExpectedRun)")
+    $ExtraRunAfter2 = Get-ItemProperty -LiteralPath $RunKeyPath -Name $LegacyExtraRunName -ErrorAction SilentlyContinue
+    Assert-True ($null -eq $ExtraRunAfter2) "Legacy HKCU Run $LegacyExtraRunName must be deleted when auto_start=true"
+    $OtherRunAfter2 = Get-ItemProperty -LiteralPath $RunKeyPath -Name $NonDirectTransRunName -ErrorAction SilentlyContinue
+    Assert-True ($null -ne $OtherRunAfter2) "Non-DirectTrans HKCU Run entry must NOT be deleted when auto_start=true"
+    $Results.Add("[PASS] Reinstall immutable gen2=$Gen2Name (prev=$Gen1Name) + replaced legacy HKCU Run ($ExpectedRun)")
 
     # 4. /SILENTUPDATE=1 epoch fence (superseded) & launcher_locked & valid commit
     $UpdatesDir = Join-Path $LocalAppData "DirectTrans\updates"
@@ -411,7 +436,7 @@ try {
     Assert-True (-not (Test-Path -LiteralPath $CurrentPath)) "current.json not deleted on uninstall"
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $InstallDir "generations"))) "generations not deleted on uninstall"
     $RunAfterUn1 = Get-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName -ErrorAction SilentlyContinue
-    Assert-True ($null -eq $RunAfterUn1) "Matching HKCU Run entry was not removed on uninstall"
+    Assert-True ($null -eq $RunAfterUn1) "Matching HKCU Run entry was not removed on uninstall (got '$($RunAfterUn1.$RunValueName)')"
     Assert-True (Test-Path -LiteralPath $LocalCfgPath) "Default uninstall must preserve LocalAppData config.json"
     $Results.Add("[PASS] Uninstall default: removed install files + matching HKCU Run, preserved %LOCALAPPDATA%\DirectTrans")
 
@@ -432,10 +457,12 @@ try {
     Write-Host "SMOKE_SUITE_PASS=6/6"
 }
 finally {
-    Stop-SmokeDirectTrans $InstallDir
+    Stop-SmokeDirectTrans $SmokeRoot
     $env:LOCALAPPDATA = $OrigLocal
     $env:APPDATA = $OrigRoaming
 
+    Remove-ItemProperty -LiteralPath $RunKeyPath -Name $LegacyExtraRunName -ErrorAction SilentlyContinue
+    Remove-ItemProperty -LiteralPath $RunKeyPath -Name $NonDirectTransRunName -ErrorAction SilentlyContinue
     if ($HadRunBefore) {
         New-Item -Path $RunKeyPath -Force | Out-Null
         Set-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName -Value $OldRunValue

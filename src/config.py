@@ -1028,15 +1028,22 @@ class Config:
     def set_auto_start(self, enabled: bool) -> bool:
         try:
             import winreg
+            from autostart_util import (
+                RUN_REG_SUBKEY,
+                RUN_REG_VALUE,
+                cleanup_legacy_autostart_in_key,
+                resolve_autostart_target,
+            )
+
+            target_exe = None
             with winreg.OpenKey(
                 winreg.HKEY_CURRENT_USER,
-                r"Software\Microsoft\Windows\CurrentVersion\Run",
-                0, winreg.KEY_SET_VALUE
+                RUN_REG_SUBKEY,
+                0,
+                winreg.KEY_READ | winreg.KEY_SET_VALUE,
             ) as key:
                 if enabled:
                     if getattr(sys, 'frozen', False):
-                        from autostart_util import resolve_autostart_target
-
                         target_exe = resolve_autostart_target(sys.executable)
                         exe_path = f'"{target_exe}" {WINDOWS_AUTOSTART_ARG}'
                     else:
@@ -1044,12 +1051,16 @@ class Config:
                             os.path.dirname(__file__), 'main.py'
                         ))
                         exe_path = f'"{sys.executable}" "{main_path}"'
-                    winreg.SetValueEx(key, "DirectTrans", 0, winreg.REG_SZ, exe_path)
+                    winreg.SetValueEx(key, RUN_REG_VALUE, 0, winreg.REG_SZ, exe_path)
                 else:
                     try:
-                        winreg.DeleteValue(key, "DirectTrans")
+                        winreg.DeleteValue(key, RUN_REG_VALUE)
                     except FileNotFoundError:
                         pass
+                cleanup_legacy_autostart_in_key(
+                    key,
+                    exclude_exe=target_exe if enabled else None,
+                )
             with self._lock:
                 self.data['auto_start'] = enabled
                 self.save()
