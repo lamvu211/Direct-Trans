@@ -316,6 +316,90 @@ class PopupLockTests(unittest.TestCase):
         self.assertIsNone(popup.window)
         self.assertNotIn(popup, QtPopupWindow.open_popups)
 
+    def test_replace_lock_off_failure_deferred_callback_no_name_error(self):
+        """Replace error path must work when run_on_main runs after the except block (real thread)."""
+        run_on_main_calls: list = []
+
+        def capture_run_on_main(fn, *args, **kwargs):
+            run_on_main_calls.append((fn, args, kwargs))
+
+        import ui.qt.popup_window as popup_mod
+        self.config.set_popup_lock_enabled(False)
+        popup = QtPopupWindow(config=self.config)
+        popup.show(
+            translated_text="Hi",
+            target_lang="VI",
+            target_lang_code="vi",
+            original_hwnd=0x1000,
+            original_text="x",
+        )
+        self.app.processEvents()
+
+        def raise_focus_lost(*_args, **_kwargs):
+            raise RuntimeError("FOCUS_LOST: target window lost focus")
+
+        with patch(
+            "clipboard_util.ClipboardUtil.replace_selected_text",
+            side_effect=raise_focus_lost,
+        ), patch.object(popup_mod, "run_on_main", side_effect=capture_run_on_main):
+            popup._replace()
+            deadline = time.time() + 2.0
+            while not run_on_main_calls and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(run_on_main_calls, "expected deferred run_on_main from paste thread")
+            for fn, args, kwargs in run_on_main_calls:
+                if getattr(fn, "__name__", "") == "restore_and_error":
+                    fn(*args, **kwargs)
+        self.app.processEvents()
+        self.assertIsNotNone(popup.window)
+        self.assertTrue(popup.window.isVisible())
+        plain = popup.text_widget.toPlainText()
+        self.assertIn("FOCUS_LOST", plain)
+        self.assertNotIn("free variable", plain)
+
+    def test_replace_lock_on_failure_deferred_callback_notifies(self):
+        from PySide6.QtWidgets import QMessageBox
+
+        import ui.qt.popup_window as popup_mod
+
+        run_on_main_calls: list = []
+
+        def capture_run_on_main(fn, *args, **kwargs):
+            run_on_main_calls.append((fn, args, kwargs))
+
+        self.config.set_popup_lock_enabled(True)
+        popup = QtPopupWindow(config=self.config)
+        popup.show(
+            translated_text="Hi",
+            target_lang="VI",
+            target_lang_code="vi",
+            original_hwnd=0x1000,
+            original_text="x",
+        )
+        self.app.processEvents()
+
+        def raise_clipboard_fail(*_args, **_kwargs):
+            raise RuntimeError("clipboard write fail")
+
+        with patch(
+            "clipboard_util.ClipboardUtil.replace_selected_text",
+            side_effect=raise_clipboard_fail,
+        ), patch.object(popup_mod, "run_on_main", side_effect=capture_run_on_main), patch.object(
+            QMessageBox, "warning"
+        ) as warn_mock:
+            popup._replace()
+            deadline = time.time() + 2.0
+            while not run_on_main_calls and time.time() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(run_on_main_calls)
+            for fn, args, kwargs in run_on_main_calls:
+                if getattr(fn, "__name__", "") == "restore_and_error":
+                    fn(*args, **kwargs)
+        self.app.processEvents()
+        self.assertIsNone(popup.window)
+        warn_mock.assert_called_once()
+        self.assertIn("clipboard write fail", str(warn_mock.call_args))
+
     def test_replace_restore_and_shows_error_when_lock_off(self):
         self.config.set_popup_lock_enabled(False)
         popup = QtPopupWindow(config=self.config)

@@ -1678,14 +1678,15 @@ class QtPopupWindow:
                     )
             except Exception as e:
                 logging.exception("Error replacing text from popup")
+                err_msg = str(e)
 
                 def restore_and_error():
                     if replace_closing:
-                        self._notify_replace_failure(str(e), replace_error_prefix=replace_error_prefix)
+                        self._notify_replace_failure(err_msg, replace_error_prefix=replace_error_prefix)
                         return
                     if _is_qt_valid(self.window):
                         self.restore_visible()
-                    self.show_error(f"{replace_error_prefix} {e}")
+                    self.show_error(f"{replace_error_prefix} {err_msg}")
                     self._replace_in_progress = False
                     self._sync_action_buttons()
 
