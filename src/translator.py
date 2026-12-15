@@ -282,6 +282,7 @@ class BaseHTTPTranslator(TranslationBackend):
         *,
         timeout: float = 12,
     ):
+        # Session is shared and not thread-safe; lock covers get+request as one unit.
         try:
             with self._session_lock:
                 session = self._get_session()

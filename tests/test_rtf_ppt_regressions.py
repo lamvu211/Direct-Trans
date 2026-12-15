@@ -183,6 +183,10 @@ class TestPowerPointUnicode(unittest.TestCase):
         self.assertEqual(state.get("fg_process"), "powerpnt.exe")
         self.assertEqual(state.get("original_char_count"), len("slide"))
 
+    @patch(
+        "clipboard_util.ClipboardUtil._foreground_hwnd_matches",
+        return_value=True,
+    )
     @patch("clipboard_util.ClipboardUtil._write_clipboard")
     @patch("clipboard_util.ClipboardUtil._read_clipboard", return_value=({}, {}))
     @patch("clipboard_util.time.sleep")
@@ -204,6 +208,7 @@ class TestPowerPointUnicode(unittest.TestCase):
         _sleep,
         _read,
         _write,
+        _fg_match,
     ):
         ClipboardUtil.replace_selected_text(
             "translated",

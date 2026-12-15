@@ -335,8 +335,9 @@ def run_coordinator(
     relaunch = relaunch_spawner or spawn_app_nonblocking
 
     try:
-        # Wait for old DirectTrans app to exit cleanly
-        wait_for_old_app_exit(app_pid, app_start)
+        if not wait_for_old_app_exit(app_pid, app_start):
+            logger.error("Old app did not exit before apply deadline")
+            return EXIT_BUSY
 
         # B2 copy-hash invariant when running as frozen temp copy
         if getattr(sys, "frozen", False):
@@ -409,9 +410,21 @@ def run_coordinator(
                 if old_nonce:
                     old_outcome = os.path.join(updates_dir, "attempts", old_nonce, "outcome.json")
                     if not os.path.exists(old_outcome):
-                        write_json_atomic(
-                            old_outcome,
-                            {
+                        old_result = read_json_object(
+                            os.path.join(updates_dir, "attempts", old_nonce, "result.json")
+                        )
+                        if isinstance(old_result, dict) and old_result.get("phase") == "done":
+                            outcome_payload = {
+                                "schema": 1,
+                                "nonce": old_nonce,
+                                "epoch": old_epoch,
+                                "decision": "success",
+                                "reason": "reconciled_done_on_supersede",
+                                "by": {"pid": coord_pid, "start": coord_ctime},
+                                "at": utc_now_iso(),
+                            }
+                        else:
+                            outcome_payload = {
                                 "schema": 1,
                                 "nonce": old_nonce,
                                 "epoch": old_epoch,
@@ -419,8 +432,8 @@ def run_coordinator(
                                 "reason": "superseded_by_new_attempt",
                                 "by": {"pid": coord_pid, "start": coord_ctime},
                                 "at": utc_now_iso(),
-                            },
-                        )
+                            }
+                        write_json_atomic(old_outcome, outcome_payload)
                 active_cur["status"] = "superseded"
                 active_cur["updated_at"] = utc_now_iso()
                 write_json_atomic(active_path, active_cur)
