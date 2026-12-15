@@ -46,12 +46,25 @@ class ClipboardUtil:
         1. Try WM_COPY first (preserves selection in RichEdit/Edit controls without keystrokes).
         2. Fallback to synthetic Ctrl+C after ensuring physical hotkey keys are released.
         """
-        from selection_util import _foreground_focus_hwnd
+        from selection_util import (
+            _foreground_focus_hwnd,
+            foreground_process_basename,
+            hwnd_process_basename,
+            is_em_edit_hwnd,
+            is_office_process,
+        )
         import win32gui
         focus_hwnd = _foreground_focus_hwnd()
-        from selection_util import is_em_edit_hwnd
+        fg_proc = foreground_process_basename()
+        focus_proc = hwnd_process_basename(focus_hwnd)
+        office_fg = is_office_process(fg_proc) or is_office_process(focus_proc)
 
-        if focus_hwnd and win32gui.IsWindow(focus_hwnd) and is_em_edit_hwnd(focus_hwnd):
+        if (
+            focus_hwnd
+            and win32gui.IsWindow(focus_hwnd)
+            and is_em_edit_hwnd(focus_hwnd)
+            and not office_fg
+        ):
             from selection_util import _send_message_timeout
 
             user32 = ctypes.windll.user32

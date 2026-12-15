@@ -15,6 +15,7 @@ from selection_util import (
     capture_selection,
     focus_window_for_paste,
     is_em_edit_hwnd,
+    is_office_process,
     restore_selection,
     user32,
 )
@@ -72,6 +73,13 @@ class TestSelectionUtil(unittest.TestCase):
                     "selection_util.hwnd_process_basename", return_value="weixin.exe"
                 ):
                     self.assertFalse(is_em_edit_hwnd(1))
+
+    def test_is_office_process(self):
+        self.assertTrue(is_office_process("excel.exe"))
+        self.assertTrue(is_office_process("winword.exe"))
+        self.assertTrue(is_office_process("powerpnt.exe"))
+        self.assertFalse(is_office_process("notepad.exe"))
+        self.assertFalse(is_office_process(None))
 
     def test_restore_requires_em_flag(self):
         state = {"focus_hwnd": 1, "sel_start": 0, "sel_end": 3}

@@ -81,6 +81,29 @@ class TestWmCopyOnlyEmEdit(unittest.TestCase):
         wm_copy.assert_not_called()
         sendinput.assert_called_once()
 
+    @patch("input_util.send_ctrl_c_sendinput")
+    @patch("selection_util.is_wechat_foreground", return_value=False)
+    @patch("input_util.release_modifier_keys")
+    @patch("selection_util.is_em_edit_hwnd", return_value=True)
+    @patch("selection_util._foreground_focus_hwnd", return_value=0x1000)
+    def test_skips_wm_copy_when_office_edit_hwnd(
+        self, _fg, _em, _rel, _wc, sendinput
+    ):
+        """Excel in-cell editor is class Edit — WM_COPY must not run (printer dialog)."""
+        for proc in ("excel.exe", "winword.exe", "powerpnt.exe"):
+            with self.subTest(proc=proc):
+                with patch(
+                    "selection_util.foreground_process_basename",
+                    return_value=proc,
+                ):
+                    with patch(
+                        "selection_util.hwnd_process_basename", return_value=proc
+                    ):
+                        with patch("selection_util._send_message_timeout") as wm_copy:
+                            ClipboardUtil._copy_selection_to_clipboard()
+                wm_copy.assert_not_called()
+        sendinput.assert_called()
+
 
 class TestWordRtfOfficeBugs(unittest.TestCase):
     def test_trailing_nul_stays_inside_root_group(self):

@@ -17,6 +17,7 @@ from win32_user32_hwnd import ensure_user32_hwnd_signatures
 _EM_EDIT_CLASS_PREFIXES = ("Edit", "RichEdit", "RICHEDIT")
 
 _WECHAT_PROCESS_NAMES = frozenset({"wechat.exe", "weixin.exe"})
+_OFFICE_PROCESS_NAMES = frozenset({"excel.exe", "winword.exe", "powerpnt.exe"})
 
 _SMTO_ABORTIFHUNG = 0x0002
 _SENDMESSAGE_TIMEOUT_MS = 1000
@@ -66,6 +67,11 @@ def hwnd_process_basename(hwnd: int | None) -> str | None:
 
 def is_wechat_process(name: str | None) -> bool:
     return name in _WECHAT_PROCESS_NAMES if name else False
+
+
+def is_office_process(name: str | None) -> bool:
+    """Excel/Word/PowerPoint: WM_COPY on their Edit surfaces triggers OLE print stubs."""
+    return name in _OFFICE_PROCESS_NAMES if name else False
 
 
 def is_em_edit_hwnd(hwnd: int | None) -> bool:
