@@ -207,6 +207,10 @@ class DirectTransApp:
         self.translation_thread = None
         self._gen_lock = threading.Lock()
         self._clipboard_lock = threading.Lock()
+        self._hotkey_debounce_s = 0.4
+        self._hotkey_schedule_lock = threading.Lock()
+        self._pending_hotkey: dict | None = None
+        self._pending_hotkey_timer: threading.Timer | None = None
         self._current_generation = 0
         self._launch_started_monotonic = time.monotonic()
         self._launch_nonce = get_launch_nonce()
@@ -608,31 +612,44 @@ class DirectTransApp:
             self._run_on_main(self._quit)
 
     def _on_hotkey(self, hotkey_config: dict):
-        """Callback when user presses a registered hotkey."""
-        with self._gen_lock:
-            now = time.time()
-            if now - getattr(self, "_last_hotkey_time", 0.0) < 0.4:
-                # Debounce duplicate/bounced hotkey events within 400ms silently
-                return
-            self._last_hotkey_time = now
+        """Debounce rapid hotkeys; latest config wins after debounce window."""
+        with self._hotkey_schedule_lock:
+            self._pending_hotkey = dict(hotkey_config)
+            if self._pending_hotkey_timer is not None:
+                self._pending_hotkey_timer.cancel()
+            self._pending_hotkey_timer = threading.Timer(
+                self._hotkey_debounce_s,
+                self._dispatch_debounced_hotkey,
+            )
+            self._pending_hotkey_timer.daemon = True
+            self._pending_hotkey_timer.start()
 
+    def _dispatch_debounced_hotkey(self):
+        with self._hotkey_schedule_lock:
+            hotkey_config = self._pending_hotkey
+            self._pending_hotkey = None
+            self._pending_hotkey_timer = None
+        if not hotkey_config:
+            return
+        with self._gen_lock:
             if not self.enabled:
                 logging.info("Hotkey pressed but app is paused.")
                 return
             if not self._gui_ready:
                 return
-
             self._current_generation += 1
             generation = self._current_generation
 
-        logging.info(f"Hotkey triggered for language: {hotkey_config.get('target_language_code')} (Mode: {hotkey_config.get('mode')})")
-
-        thread = threading.Thread(
+        logging.info(
+            "Hotkey triggered for language: %s (Mode: %s)",
+            hotkey_config.get("target_language_code"),
+            hotkey_config.get("mode"),
+        )
+        threading.Thread(
             target=self._process_translation,
             args=(hotkey_config, generation),
-            daemon=True
-        )
-        thread.start()
+            daemon=True,
+        ).start()
 
     def _show_error_popup(
         self,
@@ -910,7 +927,8 @@ class DirectTransApp:
                         selection_state=selection_state,
                         align_lines=not clipboard_hints.get("excel"),
                     )
-                except Exception:
+                except Exception as e:
+                    logging.exception("Replace paste failed: %s", e)
                     def show_fallback():
                         if not self._is_current_generation(generation):
                             return

@@ -140,7 +140,8 @@ class HotkeyManager:
         started_event = threading.Event()
         self._thread = threading.Thread(target=self._message_loop, args=(started_event,), daemon=True)
         self._thread.start()
-        started_event.wait()
+        if not started_event.wait(timeout=5.0):
+            logging.error("Hotkey message loop did not start within 5s")
 
     def _message_loop(self, started_event):
         self._thread_id = ctypes.windll.kernel32.GetCurrentThreadId()

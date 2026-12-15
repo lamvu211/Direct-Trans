@@ -18,6 +18,15 @@ CF_RTF = win32clipboard.RegisterClipboardFormat("Rich Text Format")
 # Wait after Ctrl+V before restoring the user's clipboard (slow apps need more time).
 CLIPBOARD_PASTE_SETTLE_DELAY = 0.65
 
+
+class ClipboardReplaceError(Exception):
+    """Replace-mode paste failed before or during clipboard write/paste."""
+
+    def __init__(self, message: str, code: str | None = None):
+        super().__init__(message)
+        self.code = code
+
+
 # Poll after synthetic copy: 30 × 20ms ≈ 600ms max (matches QTranslate-style cadence).
 _CLIPBOARD_SEQUENCE_POLL_INTERVAL = 0.02
 _CLIPBOARD_SEQUENCE_POLL_ATTEMPTS = 30
@@ -548,7 +557,11 @@ class ClipboardUtil:
             fg_process=fg_process,
         )
         write_dict[win32con.CF_UNICODETEXT] = formatted_text
-        ClipboardUtil._write_clipboard(write_dict)
+        if not ClipboardUtil._write_clipboard(write_dict):
+            raise ClipboardReplaceError(
+                "Could not write translated text to the clipboard.",
+                code="CLIPBOARD_WRITE",
+            )
 
         release_modifier_keys()
         time.sleep(0.05)
@@ -570,6 +583,16 @@ class ClipboardUtil:
             select_method,
         )
         time.sleep(0.08)
+
+        if target_hwnd:
+            fg_ok = ClipboardUtil._foreground_hwnd_matches(target_hwnd)
+            if not fg_ok and paste_focus:
+                fg_ok = ClipboardUtil._foreground_hwnd_matches(paste_focus)
+            if not fg_ok:
+                raise ClipboardReplaceError(
+                    "Target window lost focus before paste; cancelled to avoid pasting elsewhere.",
+                    code="FOCUS_LOST",
+                )
 
         user32 = ctypes.windll.user32
         user32.GetClipboardSequenceNumber.restype = ctypes.c_ulong
@@ -707,10 +730,25 @@ class ClipboardUtil:
         return data if data.endswith(b"\x00") else data + b"\x00"
 
     @staticmethod
-    def _write_clipboard(data_dict: dict):
-        """Write safe clipboard formats and data without crashing heap."""
+    def _foreground_hwnd_matches(target_hwnd: int | None) -> bool:
+        if not target_hwnd:
+            return True
+        try:
+            user32 = ctypes.windll.user32
+            fg = user32.GetForegroundWindow()
+            if not fg:
+                return False
+            return (int(fg) & 0xFFFFFFFF) == (int(target_hwnd) & 0xFFFFFFFF)
+        except Exception:
+            return False
+
+    @staticmethod
+    def _write_clipboard(data_dict: dict) -> bool:
+        """Write safe clipboard formats; return True when at least one format was stored."""
+        if not data_dict:
+            return False
         opened = False
-        # Retry up to 5 times (total 50ms) to open clipboard if locked
+        formats_written = 0
         for i in range(5):
             try:
                 win32clipboard.OpenClipboard()
@@ -718,10 +756,12 @@ class ClipboardUtil:
                 break
             except Exception as e:
                 if i == 4:
-                    logging.warning(f"Clipboard write failed (may be locked by another app): {e}")
-                    return
+                    logging.warning(
+                        "Clipboard write failed (may be locked by another app): %s", e
+                    )
+                    return False
                 time.sleep(0.01)
-        
+
         try:
             win32clipboard.EmptyClipboard()
             for fmt, data in data_dict.items():
@@ -730,14 +770,20 @@ class ClipboardUtil:
                 try:
                     payload = ClipboardUtil._clipboard_write_payload(fmt, data)
                     set_clipboard_data_owned(fmt, payload)
+                    formats_written += 1
                 except Exception:
                     logging.debug(
                         "Skipped clipboard format %s during write",
                         fmt,
                         exc_info=True,
                     )
+            if formats_written == 0:
+                logging.warning("Clipboard write produced no formats from %s", list(data_dict))
+                return False
+            return True
         except Exception as e:
-            logging.warning(f"Error setting clipboard data: {e}")
+            logging.warning("Error setting clipboard data: %s", e)
+            return False
         finally:
             if opened:
                 try:

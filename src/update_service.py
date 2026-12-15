@@ -284,6 +284,7 @@ class UpdateService:
         self._lock = threading.RLock()
         self._cancel_event = threading.Event()
         self._download_thread: threading.Thread | None = None
+        self._check_in_flight = False
         self._subscribers: list[Callable[[str, dict], None]] = []
         self._status = UpdateStatus(current_version=self.current_version)
         self._load_persisted_status()
@@ -355,21 +356,21 @@ class UpdateService:
                 if hasattr(self._status, k):
                     setattr(self._status, k, v)
             snap = UpdateStatus(**self._status.to_dict())
-        if persist:
-            patch = {
-                "state": snap.state,
-                "current_version": snap.current_version,
-                "latest_version": snap.latest_version,
-                "progress_bytes": snap.progress_bytes,
-                "total_bytes": snap.total_bytes,
-                "last_error": snap.reason,
-                "ready_version": snap.ready_version,
-                "apply_on_next_start": snap.apply_pending,
-                "apply_attempts": snap.apply_attempts,
-                "epoch": snap.epoch,
-                "final_host": snap.final_host,
-            }
-            update_state_bulletin(self.updates_dir, patch)
+            if persist:
+                patch = {
+                    "state": snap.state,
+                    "current_version": snap.current_version,
+                    "latest_version": snap.latest_version,
+                    "progress_bytes": snap.progress_bytes,
+                    "total_bytes": snap.total_bytes,
+                    "last_error": snap.reason,
+                    "ready_version": snap.ready_version,
+                    "apply_on_next_start": snap.apply_pending,
+                    "apply_attempts": snap.apply_attempts,
+                    "epoch": snap.epoch,
+                    "final_host": snap.final_host,
+                }
+                update_state_bulletin(self.updates_dir, patch)
         return snap
 
     def _fail(self, reason: str, *, latest_version: str = "", clear_pending: bool = False) -> UpdateStatus:
@@ -486,6 +487,19 @@ class UpdateService:
             if snooze_until > 0 and time.time() < snooze_until:
                 return {"status": "snoozed", "value": ""}
 
+        with self._lock:
+            if self._check_in_flight:
+                return {"status": "busy", "value": "check_in_progress"}
+            if self._status.state == "downloading":
+                return {"status": "busy", "value": "download_in_progress"}
+            self._check_in_flight = True
+        try:
+            return self._check_impl(force=force, auto_download=auto_download)
+        finally:
+            with self._lock:
+                self._check_in_flight = False
+
+    def _check_impl(self, force: bool = False, *, auto_download: bool = True) -> dict:
         self._set_status(state="checking", reason="", persist=False)
         release, api_host, err = self._fetch_release_json()
         if release is None:
@@ -639,11 +653,29 @@ class UpdateService:
                 return False
         self._cancel_event.clear()
         if not blocking:
-            t = threading.Thread(target=self._download_worker, args=(download_spec,), daemon=True)
-            self._download_thread = t
+            t = threading.Thread(
+                target=self._download_worker_guarded,
+                args=(download_spec,),
+                daemon=True,
+            )
+            with self._lock:
+                self._download_thread = t
             t.start()
             return True
-        return self._download_worker(download_spec)
+        return self._download_worker_guarded(download_spec)
+
+    def _download_worker_guarded(self, spec: dict) -> bool:
+        norm_ver = normalize_version(str(spec.get("version", "")))
+        try:
+            return self._download_worker(spec)
+        except Exception:
+            logging.exception("Update download worker crashed for %s", norm_ver)
+            self._fail("internal", latest_version=norm_ver)
+            return False
+        finally:
+            with self._lock:
+                if self._download_thread is threading.current_thread():
+                    self._download_thread = None
 
     def _staging_dir_for(self, norm_ver: str) -> str:
         return os.path.join(self.updates_dir, "staging", norm_ver)
@@ -683,9 +715,14 @@ class UpdateService:
             return False
 
         staging_dir = self._staging_dir_for(norm_ver)
-        os.makedirs(staging_dir, exist_ok=True)
         part_path = os.path.join(staging_dir, f"{setup_name}.part")
         final_setup_path = os.path.join(staging_dir, setup_name)
+
+        try:
+            os.makedirs(staging_dir, exist_ok=True)
+        except OSError:
+            self._fail("disk", latest_version=norm_ver)
+            return False
 
         try:
             usage = shutil.disk_usage(staging_dir)
@@ -834,21 +871,29 @@ class UpdateService:
             self._fail("hash_mismatch", latest_version=norm_ver)
             return False
 
-        os.replace(part_path, final_setup_path)
+        try:
+            os.replace(part_path, final_setup_path)
+        except OSError:
+            self._fail("disk", latest_version=norm_ver)
+            return False
 
         # Persist verified manifest, SHA256SUMS.txt, and staged metadata atomically
         man_path = os.path.join(staging_dir, "release-manifest.json")
         sum_path = os.path.join(staging_dir, "SHA256SUMS.txt")
-        with open(man_path + ".new", "wb") as f:
-            f.write(manifest_bytes)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(man_path + ".new", man_path)
-        with open(sum_path + ".new", "w", encoding="utf-8") as f:
-            f.write(checksums_text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(sum_path + ".new", sum_path)
+        try:
+            with open(man_path + ".new", "wb") as f:
+                f.write(manifest_bytes)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(man_path + ".new", man_path)
+            with open(sum_path + ".new", "w", encoding="utf-8") as f:
+                f.write(checksums_text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(sum_path + ".new", sum_path)
+        except OSError:
+            self._fail("disk", latest_version=norm_ver)
+            return False
 
         staged_meta = {
             "schema": 1,
