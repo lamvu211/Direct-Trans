@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.1.10
+- **Popup / Replace Hotfix**: Bind the replace exception message (`err_msg`) before scheduling the deferred Qt `restore_and_error` callback in `QtPopupWindow` (preventing Python 3's `except ... as e` cleanup from raising `NameError` when reporting replace failures), with deferred-callback regression tests (`tests/test_popup_lock.py`).
+- **Build**: `APP_VERSION` **3.1.10**; primary installer **`DirectTrans-Setup_v3.1.10.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
+
 ## v3.1.9
 - **Backend & Config**: Restrict HTTP status retries to `GET`/`HEAD` (prevent duplicate POST charges/side effects); merge non-empty Roaming API keys into Local before retiring; ensure read-only migrated config files are made writable; protect `get_api_key` with config lock; preserve user-configured provider models across launches; guard duplicate `start_download` calls for the same version.
 - **Runtime & Update Pipeline**: Debounce hotkeys with latest-wins scheduling; abort Replace on target focus loss or clipboard write failure and log Replace errors; guard update check/download under lock with worker crash recovery, `started_event` timeout, and coordinator supersede reconciliation.
