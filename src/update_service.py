@@ -624,6 +624,19 @@ class UpdateService:
 
     def start_download(self, download_spec: dict, *, blocking: bool = False) -> bool:
         """Download staged installer to .part with Range resume + 3x retry + verify."""
+        norm_ver = normalize_version(str(download_spec.get("version", "")))
+        with self._lock:
+            if (
+                self._download_thread is not None
+                and self._download_thread.is_alive()
+                and self._status.state == "downloading"
+                and normalize_version(self._status.latest_version) == norm_ver
+            ):
+                logging.info(
+                    "Download already in progress for version %s; ignoring duplicate start.",
+                    norm_ver,
+                )
+                return False
         self._cancel_event.clear()
         if not blocking:
             t = threading.Thread(target=self._download_worker, args=(download_spec,), daemon=True)
