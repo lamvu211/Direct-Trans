@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -164,6 +165,39 @@ def _backup_file(path: str, tag: str) -> str | None:
         return None
 
 
+def _stored_api_key_nonempty(stored: object) -> bool:
+    return isinstance(stored, str) and bool(stored.strip())
+
+
+def _merge_roaming_api_keys_into_local(local_data: dict, roaming_data: dict) -> bool:
+    """Copy non-empty Roaming api_keys into Local when Local slot is empty."""
+    local_keys = local_data.get("api_keys")
+    if not isinstance(local_keys, dict):
+        local_keys = {}
+        local_data["api_keys"] = local_keys
+    roaming_keys = roaming_data.get("api_keys")
+    if not isinstance(roaming_keys, dict):
+        return False
+    changed = False
+    for provider_id, roaming_val in roaming_keys.items():
+        if not _stored_api_key_nonempty(roaming_val):
+            continue
+        local_val = local_keys.get(provider_id, "")
+        if _stored_api_key_nonempty(local_val):
+            continue
+        local_keys[provider_id] = roaming_val
+        changed = True
+    return changed
+
+
+def _ensure_file_writable(path: str) -> None:
+    try:
+        mode = os.stat(path).st_mode
+        os.chmod(path, mode | stat.S_IWRITE)
+    except OSError:
+        pass
+
+
 def _retire_roaming_secrets_if_needed() -> None:
     """
     After Local schema-1 config exists, strip API key material from Roaming copy.
@@ -193,8 +227,12 @@ def _retire_roaming_secrets_if_needed() -> None:
         return
 
     keys = roaming_data.get("api_keys")
-    if not isinstance(keys, dict) or not any(keys.values()):
+    if not isinstance(keys, dict) or not any(_stored_api_key_nonempty(v) for v in keys.values()):
         return
+
+    if _merge_roaming_api_keys_into_local(local_data, roaming_data):
+        _write_json_atomic(local_path, local_data)
+        logging.info("Merged missing API keys from Roaming into Local config at %s", local_path)
 
     _backup_file(roaming_path, f"pre-retire-{_timestamp_suffix()}.bak")
     for key_id in list(keys.keys()):
@@ -292,6 +330,7 @@ def _copy_migrate_source_to_local(source_path: str, *, source_kind: str) -> None
         _backup_file(local_path, f"pre-v3-{ts}.bak")
 
     shutil.copy2(source_path, local_path)
+    _ensure_file_writable(local_path)
 
     data, err = _read_config_json(local_path)
     if err is not None or data is None:
@@ -417,8 +456,6 @@ class Config:
         self._apply_first_run_autostart()
         self._migrate_legacy_providers()
         _retire_roaming_secrets_if_needed()
-        if getattr(sys, "frozen", False) and not is_windows_autostart_launch():
-            self.reset_provider_models_to_defaults()
 
     @staticmethod
     def _new_user_config_data() -> dict:
@@ -863,8 +900,9 @@ class Config:
 
     # --- API Keys ---
     def get_api_key(self, provider: str) -> str:
-        val = self.data.get('api_keys', {}).get(provider, '')
-        return self._decrypt_key(val)
+        with self._lock:
+            val = self.data.get("api_keys", {}).get(provider, "")
+            return self._decrypt_key(val)
 
     def set_api_key(self, provider: str, key: str):
         with self._lock:

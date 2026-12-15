@@ -232,7 +232,7 @@ class BaseHTTPTranslator(TranslationBackend):
                 read=1,
                 backoff_factor=0.3,
                 status_forcelist=(502, 503, 504),
-                allowed_methods=None,
+                allowed_methods=frozenset(["GET", "HEAD"]),
             ),
         )
 
