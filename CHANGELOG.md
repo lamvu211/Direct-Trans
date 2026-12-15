@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.1.8
+- **Clipboard / Office**: Skip `WM_COPY` for `Edit` controls when the foreground or focus process is `excel.exe`, `winword.exe`, or `powerpnt.exe` (prevents Excel's in-cell Edit surface from triggering OLE printer dialogs) and fall back to synthetic `Ctrl+C`, while keeping `WM_COPY` for non-Office Edit controls.
+- **Performance (v3.1.7)**: Shared locked HTTP keep-alive `requests.Session` pooling per translator backend instance with automatic session reset on dead-connection errors.
+- **Build**: `APP_VERSION` **3.1.8**; primary installer **`DirectTrans-Setup_v3.1.8.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
+
 ## v3.1.0
 - **Providers**: Streamlined to 5 active providers (**Gemini**, **GroqCloud**, **Cohere**, **Deepseek (paid)**, **Google Free**); added **Cohere** Chat API v2 (`CohereV2ChatTranslator`, `parse_cohere_v2_chat`) and retired legacy provider IDs (`nvidia`, `openai`, `anthropic`, `openrouter`, `mistral`, `together`) with automatic migration fallback.
 - **Reasoning**: Disabled thinking/reasoning overhead by default where supported (`thinking: {"type": "disabled"}` for DeepSeek, `reasoning_effort: "none"` for Groq Qwen3 models).

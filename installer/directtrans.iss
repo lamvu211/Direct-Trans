@@ -2,7 +2,7 @@
 ; Implements v3.0.0-app-install-spec.md and v3.0.0-update-contract.md
 
 #ifndef AppVersion
-  #define AppVersion "3.1.7"
+  #define AppVersion "3.1.8"
 #endif
 #ifndef AppExe
   #define AppExe "..\dist\DirectTrans_v" + AppVersion + ".exe"
