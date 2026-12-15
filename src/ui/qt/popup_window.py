@@ -657,6 +657,13 @@ class QtPopupWindow:
             "font_increase_tip": "글자 크기 늘리기",
             "font_size_edit_tip": "클릭하여 글자 크기 입력 (9–36)",
             "err_api_key_msg": "설정에서 API 키를 입력해 주세요.",
+            "truncated_banner": (
+                "⚠ 번역이 잘릴 수 있습니다 (truncated). "
+                "바꾸기는 비활성화됩니다 — 복사는 가능합니다."
+            ),
+            "lock_btn": "팝업 잠금",
+            "lock_tip_on": "닫기(✕)를 누를 때까지 팝업 유지",
+            "lock_tip_off": "바깥 클릭 또는 앱 전환 시 자동 숨김",
         },
         "zh": {
             "title_prefix": "翻译",
@@ -672,6 +679,13 @@ class QtPopupWindow:
             "font_increase_tip": "增大字号",
             "font_size_edit_tip": "点击输入字号 (9–36)",
             "err_api_key_msg": "请打开设置输入您的 API 密钥。",
+            "truncated_banner": (
+                "⚠ 译文可能不完整（已截断）。"
+                "替换已禁用 — 您仍可复制。"
+            ),
+            "lock_btn": "锁定弹窗",
+            "lock_tip_on": "保持弹窗直到您点击关闭 (✕)",
+            "lock_tip_off": "点击外部或切换应用时自动隐藏",
         },
         "ja": {
             "title_prefix": "翻訳",
@@ -687,6 +701,13 @@ class QtPopupWindow:
             "font_increase_tip": "文字サイズを大きく",
             "font_size_edit_tip": "クリックしてサイズ入力 (9–36)",
             "err_api_key_msg": "設定画面で API キーを入力してください。",
+            "truncated_banner": (
+                "⚠ 翻訳が途中で切れている可能性があります (truncated)。"
+                "置換は無効です — コピーはできます。"
+            ),
+            "lock_btn": "ポップアップをロック",
+            "lock_tip_on": "閉じる (✕) までポップアップを表示",
+            "lock_tip_off": "外側クリックやアプリ切替で自動的に隠す",
         },
     }
 
@@ -730,6 +751,7 @@ class QtPopupWindow:
         self._in_size_move = False
         self._closing = False
         self._replace_closing = False
+        self._replace_in_progress = False
         self._lock_label: QLabel | None = None
         self._lock_switch: QCheckBox | None = None
         self._generation_invalidator = None
@@ -758,6 +780,26 @@ class QtPopupWindow:
     def _t(self):
         return self.TRANSLATIONS.get(self._ui_lang(), self.TRANSLATIONS["en"])
 
+    @classmethod
+    def popup_translation_languages(cls) -> tuple[str, ...]:
+        return tuple(cls.TRANSLATIONS.keys())
+
+    @classmethod
+    def popup_translation_keys(cls, lang: str) -> frozenset[str]:
+        return frozenset(cls.TRANSLATIONS[lang].keys())
+
+    def _notify_replace_failure(self, detail: str, *, replace_error_prefix: str) -> None:
+        """User-visible error when popup is already closed (Lock ON + Replace fail)."""
+        message = f"{replace_error_prefix} {detail}".strip()
+        logging.error("Replace failed (popup dismissed): %s", message)
+        try:
+            from PySide6.QtWidgets import QMessageBox
+
+            title = replace_error_prefix.rstrip(":：").strip() or "Replace"
+            QMessageBox.warning(None, title, message)
+        except Exception:
+            logging.exception("Could not show replace failure dialog")
+
     def _ensure_app(self):
         if QApplication.instance() is None:
             app = QApplication([])
@@ -781,6 +823,7 @@ class QtPopupWindow:
         self._ensure_app()
         self._closing = False
         self._replace_closing = False
+        self._replace_in_progress = False
         self._error_message = None
         self._truncated = bool(truncated)
         self._popup_focus_engaged = False
@@ -1340,6 +1383,7 @@ class QtPopupWindow:
         self.cancel_in_flight_work()
         self._closing = False
         self._replace_closing = False
+        self._replace_in_progress = False
         self._error_message = None
         self._truncated = False
         self._popup_focus_engaged = False
@@ -1387,7 +1431,7 @@ class QtPopupWindow:
         token = self._retranslate_token
         self._state = STATE_LOADING
         t = self._t()
-        if self.text_widget:
+        if _is_qt_valid(self.text_widget):
             self.text_widget.setPlainText(t["loading"])
         self._sync_action_buttons()
         return token
@@ -1518,7 +1562,7 @@ class QtPopupWindow:
         if provider_key:
             self.provider_key = provider_key
             self.sync_provider_from_config(provider_key)
-        if not self.text_widget or not self.window:
+        if not _is_qt_valid(self.text_widget) or not _is_qt_valid(self.window):
             return
         self.text_widget.setPlainText(translated_text)
         self._sync_provider_notice()
@@ -1529,7 +1573,7 @@ class QtPopupWindow:
         self._truncated = False
         self._error_message = error_msg
         self._state = STATE_ERROR
-        if not self.text_widget or not self.window or not _is_qt_valid(self.window):
+        if not _is_qt_valid(self.text_widget) or not _is_qt_valid(self.window):
             return
         self._sync_action_buttons()
         self.text_widget.setPlainText(f"❌ {error_msg}")
@@ -1576,63 +1620,84 @@ class QtPopupWindow:
         self._copy_reset_timer.start(1500)
 
     def _replace(self):
+        if self._replace_in_progress:
+            return
         if not self.translated_text or not self.target_lang_code or not self.original_hwnd:
             return
         from clipboard_util import ClipboardUtil
 
-        import ctypes
-
         lock_on = self.is_popup_lock_enabled()
+        self._replace_in_progress = True
+        if _is_qt_valid(self.replace_btn):
+            self.replace_btn.setEnabled(False)
         self._replace_closing = lock_on
-        if self.window:
+        if _is_qt_valid(self.window):
             self.window.hide()
+        closed_for_lock = False
         if lock_on:
             self.close(invalidate_async=True)
+            closed_for_lock = True
 
+        paste_text = self.translated_text or ""
         target_hwnd = self.original_hwnd
+        original_text = self.original_text
+        original_rtf = self.original_rtf
+        target_lang_code = self.target_lang_code
+        clipboard_hints = self.clipboard_hints
+        selection_state = self.selection_state
+        clipboard_lock = self._clipboard_lock
+        t = self._t()
+        replace_error_prefix = t["replace_error"]
+        replace_closing = lock_on
 
         def perform_paste():
             time.sleep(0.08)
-            hints = self.clipboard_hints or {}
+            hints = clipboard_hints or {}
+            replace_kwargs = dict(
+                original_text=original_text,
+                target_hwnd=target_hwnd,
+                clipboard_hints=clipboard_hints,
+                selection_state=selection_state,
+                align_lines=not hints.get("excel"),
+            )
             try:
-                paste_text = self.translated_text or ""
-                replace_kwargs = dict(
-                    original_text=self.original_text,
-                    target_hwnd=target_hwnd,
-                    clipboard_hints=self.clipboard_hints,
-                    selection_state=self.selection_state,
-                    align_lines=not hints.get("excel"),
-                )
-                if self._clipboard_lock is not None:
-                    with self._clipboard_lock:
+                if clipboard_lock is not None:
+                    with clipboard_lock:
                         ClipboardUtil.replace_selected_text(
                             paste_text,
-                            self.original_rtf,
-                            self.target_lang_code,
+                            original_rtf,
+                            target_lang_code,
                             **replace_kwargs,
                         )
                 else:
                     ClipboardUtil.replace_selected_text(
                         paste_text,
-                        self.original_rtf,
-                        self.target_lang_code,
+                        original_rtf,
+                        target_lang_code,
                         **replace_kwargs,
                     )
             except Exception as e:
-                logging.error("Error replacing text from popup: %s", e)
-                t = self._t()
+                logging.exception("Error replacing text from popup")
 
                 def restore_and_error():
-                    if self._replace_closing:
+                    if replace_closing:
+                        self._notify_replace_failure(str(e), replace_error_prefix=replace_error_prefix)
                         return
-                    if self.window and _is_qt_valid(self.window):
+                    if _is_qt_valid(self.window):
                         self.restore_visible()
-                    self.show_error(f"{t['replace_error']} {e}")
+                    self.show_error(f"{replace_error_prefix} {e}")
+                    self._replace_in_progress = False
+                    self._sync_action_buttons()
 
                 run_on_main(restore_and_error)
                 return
 
-            run_on_main(self.close)
+            def finish_success():
+                self._replace_in_progress = False
+                if not closed_for_lock:
+                    self.close()
+
+            run_on_main(finish_success)
 
         threading.Thread(target=perform_paste, daemon=True).start()
 
@@ -1700,8 +1765,8 @@ class QtPopupWindow:
                 except Exception:
                     pass
             _schedule_stop_foreground_watch()
-        finally:
-            self._closing = False
+        except Exception:
+            logging.exception("Popup close failed")
 
     def restore_visible(self) -> None:
         """Show hidden popup again (e.g. after failed Replace)."""
