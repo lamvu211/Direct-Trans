@@ -79,12 +79,16 @@ class QtSettingsWindow(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         outer.addWidget(self._build_header())
+        self._upgrade_banner = self._build_upgrade_banner()
+        self._upgrade_banner.hide()
+        outer.addWidget(self._upgrade_banner)
         outer.addWidget(self._build_body(), 1)
         self.update_window_height()
 
         theme_id = self.config.get_ui_theme()
         self.set_theme(theme_id)
         self.update_ui_language(self.current_lang)
+        self._maybe_show_upgrade_banner()
 
         icon_path = os.path.join(
             os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "assets", "icon.ico"
@@ -102,6 +106,8 @@ class QtSettingsWindow(QWidget):
         row_h = 29
         more_h = 30 if has_more else 0
         total_h = base_h + (visible_count * row_h) + more_h
+        if getattr(self, "_upgrade_banner", None) and self._upgrade_banner.isVisible():
+            total_h += self._upgrade_banner.sizeHint().height() + 10
         _, h = scaled_size(520, total_h)
         self.setFixedSize(w, h)
 
@@ -112,6 +118,64 @@ class QtSettingsWindow(QWidget):
 
     def _t(self):
         return TRANSLATIONS.get(self.current_lang, TRANSLATIONS["vi"])
+
+    def _build_upgrade_banner(self) -> QFrame:
+        frame = QFrame()
+        frame.setObjectName("upgradeBanner")
+        row = QHBoxLayout(frame)
+        row.setContentsMargins(10, 8, 8, 8)
+        row.setSpacing(8)
+        text_col = QVBoxLayout()
+        text_col.setSpacing(4)
+        self._upgrade_banner_lines: list[QLabel] = []
+        for _ in range(4):
+            lbl = QLabel()
+            lbl.setObjectName("upgradeBannerLine")
+            lbl.setWordWrap(True)
+            self._upgrade_banner_lines.append(lbl)
+            text_col.addWidget(lbl)
+        row.addLayout(text_col, 1)
+        self._upgrade_banner_dismiss = QPushButton("✕")
+        self._upgrade_banner_dismiss.setObjectName("upgradeBannerDismiss")
+        apply_control_height(self._upgrade_banner_dismiss)
+        self._upgrade_banner_dismiss.clicked.connect(self._dismiss_upgrade_banner)
+        row.addWidget(self._upgrade_banner_dismiss, 0, Qt.AlignmentFlag.AlignTop)
+        return frame
+
+    def _sync_upgrade_banner_text(self) -> None:
+        if not getattr(self, "_upgrade_banner_lines", None):
+            return
+        t = self._t()
+        keys = (
+            "upgrade_banner_line1",
+            "upgrade_banner_line2",
+            "upgrade_banner_line3",
+            "upgrade_banner_line4",
+        )
+        for lbl, key in zip(self._upgrade_banner_lines, keys):
+            lbl.setText(t.get(key, ""))
+        if getattr(self, "_upgrade_banner_dismiss", None):
+            tip = t.get("upgrade_banner_dismiss", "Dismiss")
+            self._upgrade_banner_dismiss.setToolTip(tip)
+            self._upgrade_banner_dismiss.setAccessibleName(tip)
+
+    def _maybe_show_upgrade_banner(self) -> None:
+        if not self.config or not getattr(self, "_upgrade_banner", None):
+            return
+        if not self.config.should_show_v2_upgrade_notice():
+            return
+        self._sync_upgrade_banner_text()
+        self._upgrade_banner.show()
+        self.update_window_height()
+
+    def _dismiss_upgrade_banner(self) -> None:
+        from constants import APP_VERSION
+
+        if self.config:
+            self.config.mark_v2_upgrade_notice_shown(APP_VERSION)
+        if getattr(self, "_upgrade_banner", None):
+            self._upgrade_banner.hide()
+        self.update_window_height()
 
     def _build_header(self) -> QFrame:
         bar = QFrame()
@@ -478,6 +542,8 @@ class QtSettingsWindow(QWidget):
         self.hotkey_section.update_ui_language(lang_code, font_family)
         self._sync_form_layout()
         self._sync_header_button_widths()
+        if getattr(self, "_upgrade_banner", None) and self._upgrade_banner.isVisible():
+            self._sync_upgrade_banner_text()
 
     def showEvent(self, event):
         super().showEvent(event)
