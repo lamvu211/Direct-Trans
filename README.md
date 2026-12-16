@@ -8,9 +8,9 @@ Windows background app (system tray): select text in any application, press a gl
 
 ## Install
 
-### Recommended: Windows Installer (`DirectTrans-Setup_v3.1.13.exe`)
+### Recommended: Windows Installer (`DirectTrans-Setup_v3.1.14.exe`)
 
-1. Run **`DirectTrans-Setup_v<version>.exe`** from [Releases](https://github.com/lamvu211/Direct-Trans/releases) (example build: `DirectTrans-Setup_v3.1.13.exe`). This is the **only executable you need** for normal installation.
+1. Run **`DirectTrans-Setup_v<version>.exe`** from [Releases](https://github.com/lamvu211/Direct-Trans/releases) (example build: `DirectTrans-Setup_v3.1.14.exe`). This is the **only executable you need** for normal installation.
 2. **Per-user install (no Administrator / UAC):** Inno Setup installs to `%LOCALAPPDATA%\Programs\DirectTrans` with `PrivilegesRequired=lowest`. Layout uses `dtlauncher.exe`, `current.json`, and versioned `generations\<gen>\DirectTrans.exe`.
 3. **Finish wizard:** the **Launch DirectTrans** checkbox is **on by default**; leave it checked to start the app after install (or launch later from Start Menu → **DirectTrans**).
 4. Start Menu: **DirectTrans** and **Uninstall DirectTrans**; optional Desktop icon (unchecked by default in the installer tasks).

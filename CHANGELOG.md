@@ -1,5 +1,10 @@
 # Changelog
 
+## v3.1.14
+- **Settings / Upgrade Notice**: Show a one-time dismissible v2→v3 upgrade notice banner in Settings when migration from v2 is detected (`migration.json`, pre-v3 `config_version`, or Roaming markers) with 5-language copy (`src/config.py`, `src/ui/i18n.py`, `src/ui/qt/settings_window.py`, `src/ui/qt/theme.py`, `tests/test_upgrade_banner.py`, #95).
+- **Installer / Shortcuts**: Clean up legacy portable `DirectTrans_v*.exe` shortcuts during install and verify in smoke tests (`installer/directtrans.iss`, `scripts/smoke_install.ps1`, #96).
+- **Build**: `APP_VERSION` **3.1.14**; primary installer **`DirectTrans-Setup_v3.1.14.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
+
 ## v3.1.13
 - **Clipboard / Word RTF**: Use original `CF_UNICODETEXT` line tab-marker prefix (including letter and Roman numeral markers) to strip echoed list markers on Word RTF tail paragraphs that carry no list tokens, while keeping typed `1. Intro` lines (`src/clipboard_util.py`, `tests/test_word_list_double_marker.py`, #90).
 - **Build**: `APP_VERSION` **3.1.13**; primary installer **`DirectTrans-Setup_v3.1.13.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
