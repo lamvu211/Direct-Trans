@@ -776,6 +776,60 @@ begin
   end;
 end;
 
+procedure CleanupLegacyShortcutsInDir(ShellObj: Variant; const DirPath: String);
+var
+  FindRec: TFindRec;
+  ShortcutPath, TargetPath: String;
+  ShortcutObj: Variant;
+begin
+  if (DirPath = '') or (not DirExists(DirPath)) then
+    Exit;
+  if FindFirst(AddBackslash(DirPath) + '*.lnk', FindRec) then begin
+    try
+      repeat
+        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then begin
+          ShortcutPath := AddBackslash(DirPath) + FindRec.Name;
+          try
+            ShortcutObj := ShellObj.CreateShortcut(ShortcutPath);
+            TargetPath := ShortcutObj.TargetPath;
+            TargetPath := Trim(TargetPath);
+            if (TargetPath <> '') and IsLegacyPortableDirectTransExe(TargetPath) then begin
+              if DeleteFile(ShortcutPath) then
+                LogLine('Removed legacy portable shortcut: ' + ShortcutPath + ' -> ' + TargetPath)
+              else
+                LogLine('Failed to remove legacy portable shortcut: ' + ShortcutPath + ' -> ' + TargetPath);
+            end;
+          except
+            LogLine('CleanupLegacyShortcutsInDir: failed to inspect shortcut ' + ShortcutPath);
+          end;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+procedure CleanupLegacyPortableShortcuts();
+var
+  ShellObj: Variant;
+  Dirs: TArrayOfString;
+  I: Integer;
+begin
+  try
+    ShellObj := CreateOleObject('WScript.Shell');
+    SetArrayLength(Dirs, 4);
+    Dirs[0] := ExpandConstant('{userdesktop}');
+    Dirs[1] := ExpandConstant('{userprograms}');
+    Dirs[2] := ExpandConstant('{userprograms}\DirectTrans');
+    Dirs[3] := ExpandConstant('{userappdata}\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar');
+    for I := 0 to GetArrayLength(Dirs) - 1 do
+      CleanupLegacyShortcutsInDir(ShellObj, Dirs[I]);
+  except
+    LogLine('CleanupLegacyPortableShortcuts: unexpected error (ignored)');
+  end;
+end;
+
 procedure CloseLegacyPortableProcesses();
 var
   TaskkillExe, Args: String;
@@ -1271,6 +1325,10 @@ begin
 
     // Always clean any DirectTrans* HKCU Run entries pointing to legacy DirectTrans_v*.exe
     CleanupLegacyAutostartEntries();
+
+    // Clean legacy portable DirectTrans_v*.exe user shortcuts (skip during silent background updates)
+    if GetParamVal('SILENTUPDATE', '0') <> '1' then
+      CleanupLegacyPortableShortcuts();
 
     // Only set/update HKCU Run when preference auto_start is already true; otherwise remove stale entry pointing to {app}
     if ShouldEnableAutostartFromConfig(DataDir, RoamingDir) then begin

@@ -15,6 +15,15 @@ $InstallDir = Join-Path $SmokeRoot "Programs\DirectTrans"
 $LocalAppData = Join-Path $SmokeRoot "Local"
 $RoamingAppData = Join-Path $SmokeRoot "Roaming"
 $StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\DirectTrans"
+$DesktopDir = [Environment]::GetFolderPath("Desktop")
+$ProgramsDir = [Environment]::GetFolderPath("Programs")
+$TaskbarPinnedDir = Join-Path ([Environment]::GetFolderPath("ApplicationData")) "Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
+$SmokeOldDesktopLnk = Join-Path $DesktopDir "DirectTrans_SmokeOld_v2.0.19.lnk"
+$SmokeKeepLauncherLnk = Join-Path $DesktopDir "DirectTrans_SmokeKeep_Launcher.lnk"
+$SmokeKeepOtherLnk = Join-Path $DesktopDir "DirectTrans_SmokeKeep_Other.lnk"
+$SmokeOldProgramsLnk = Join-Path $ProgramsDir "DirectTrans_SmokeOld_v2.0.18.lnk"
+$SmokeOldSubLnk = Join-Path $StartMenuDir "DirectTrans_SmokeOld_Sub_v2.0.19.lnk"
+$SmokeOldTaskbarLnk = $null
 $RunKeyPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $RunValueName = "DirectTrans"
 $LegacyExtraRunName = "DirectTrans_v2.0.18"
@@ -41,6 +50,17 @@ $env:APPDATA = $RoamingAppData
 
 function Assert-True([bool]$Cond, [string]$Msg) {
     if (-not $Cond) { throw "ASSERTION FAILED: $Msg" }
+}
+
+function New-SmokeShortcut([string]$ShortcutPath, [string]$TargetPath) {
+    $parent = Split-Path -Parent $ShortcutPath
+    if (-not (Test-Path -LiteralPath $parent)) {
+        New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
+    $ws = New-Object -ComObject WScript.Shell
+    $sc = $ws.CreateShortcut($ShortcutPath)
+    $sc.TargetPath = $TargetPath
+    $sc.Save()
 }
 
 function Stop-SmokeDirectTrans([string]$RootDir) {
@@ -105,6 +125,17 @@ try {
     Set-ItemProperty -LiteralPath $RunKeyPath -Name $LegacyExtraRunName -Value "`"$SmokeRoot\Desktop\DirectTrans_v2.0.18.exe`""
     Set-ItemProperty -LiteralPath $RunKeyPath -Name $NonDirectTransRunName -Value '"C:\Windows\System32\notepad.exe"'
 
+    # Seed legacy portable shortcuts (DirectTrans_v*.exe) and keep-shortcuts (dtlauncher.exe, notepad.exe)
+    New-SmokeShortcut $SmokeOldDesktopLnk $ExternalPortableExe
+    New-SmokeShortcut $SmokeKeepLauncherLnk (Join-Path $InstallDir "dtlauncher.exe")
+    New-SmokeShortcut $SmokeKeepOtherLnk (Join-Path $env:SystemRoot "System32\notepad.exe")
+    New-SmokeShortcut $SmokeOldProgramsLnk (Join-Path $SmokeRoot "Desktop\DirectTrans_v2.0.18.exe")
+    New-SmokeShortcut $SmokeOldSubLnk $ExternalPortableExe
+    if (Test-Path -LiteralPath $TaskbarPinnedDir) {
+        $SmokeOldTaskbarLnk = Join-Path $TaskbarPinnedDir "DirectTrans_SmokeOld_Taskbar_v2.0.19.lnk"
+        New-SmokeShortcut $SmokeOldTaskbarLnk $ExternalPortableExe
+    }
+
     # Install #1 (clean per-user install)
     $Log1 = Join-Path $SmokeRoot "install1.log"
     $rc1 = Invoke-InnoWait $SetupExe @(
@@ -160,6 +191,18 @@ try {
     Assert-True ($null -ne $OtherRunAfter1 -and $OtherRunAfter1.$NonDirectTransRunName -eq '"C:\Windows\System32\notepad.exe"') "Non-DirectTrans HKCU Run entry must NOT be deleted"
     Assert-True (Test-Path -LiteralPath (Join-Path $StartMenuDir "DirectTrans.lnk")) "Start Menu shortcut missing"
     $Results.Add("[PASS] Install #1 + killed external DirectTrans_v2.0.19.exe + cleaned legacy HKCU Run (auto_start=false) + immutable gen1=$Gen1Name")
+
+    # Verify legacy portable shortcuts (DirectTrans_v*.exe) were cleaned while dtlauncher.exe / unrelated shortcuts and target exe remain
+    Assert-True (-not (Test-Path -LiteralPath $SmokeOldDesktopLnk)) "Desktop legacy shortcut $SmokeOldDesktopLnk must be deleted"
+    Assert-True (Test-Path -LiteralPath $SmokeKeepLauncherLnk) "Desktop dtlauncher.exe shortcut $SmokeKeepLauncherLnk must NOT be deleted"
+    Assert-True (Test-Path -LiteralPath $SmokeKeepOtherLnk) "Desktop unrelated shortcut $SmokeKeepOtherLnk must NOT be deleted"
+    Assert-True (-not (Test-Path -LiteralPath $SmokeOldProgramsLnk)) "Start Menu Programs legacy shortcut $SmokeOldProgramsLnk must be deleted"
+    Assert-True (-not (Test-Path -LiteralPath $SmokeOldSubLnk)) "Start Menu DirectTrans legacy shortcut $SmokeOldSubLnk must be deleted"
+    if ($null -ne $SmokeOldTaskbarLnk) {
+        Assert-True (-not (Test-Path -LiteralPath $SmokeOldTaskbarLnk)) "Taskbar pinned legacy shortcut $SmokeOldTaskbarLnk must be deleted"
+    }
+    Assert-True (Test-Path -LiteralPath $ExternalPortableExe) "Portable target exe $ExternalPortableExe must NOT be deleted"
+    $Results.Add("[PASS] Shortcut cleanup: removed DirectTrans_v*.exe .lnk (Desktop/StartMenu/Taskbar), kept dtlauncher.exe + unrelated .lnk + target exe")
 
     # 2. Launcher smoke: gate pass + spawn child + exit-after-spawn + mutexes free + gate blocks
     # Use a safe standalone Windows binary (timeout/waitfor) as generation DirectTrans.exe in a parallel smoke root
@@ -454,12 +497,18 @@ try {
     $Results.Add("[PASS] Uninstall /DELETEUSERDATA=1: kept foreign HKCU Run, deleted %LOCALAPPDATA%\DirectTrans")
 
     foreach ($line in $Results) { Write-Host $line }
-    Write-Host "SMOKE_SUITE_PASS=6/6"
+    Write-Host "SMOKE_SUITE_PASS=$($Results.Count)/$($Results.Count)"
 }
 finally {
     Stop-SmokeDirectTrans $SmokeRoot
     $env:LOCALAPPDATA = $OrigLocal
     $env:APPDATA = $OrigRoaming
+
+    foreach ($lnk in @($SmokeOldDesktopLnk, $SmokeKeepLauncherLnk, $SmokeKeepOtherLnk, $SmokeOldProgramsLnk, $SmokeOldSubLnk, $SmokeOldTaskbarLnk)) {
+        if ($lnk -and (Test-Path -LiteralPath $lnk)) {
+            Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue
+        }
+    }
 
     Remove-ItemProperty -LiteralPath $RunKeyPath -Name $LegacyExtraRunName -ErrorAction SilentlyContinue
     Remove-ItemProperty -LiteralPath $RunKeyPath -Name $NonDirectTransRunName -ErrorAction SilentlyContinue
