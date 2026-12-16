@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.1.11
+- **Clipboard / Word RTF**: Strip duplicate leading list markers (`•`, `1.`, `a)`, Roman numerals, etc.) on translated lines only when replacing Word (`winword.exe`) list paragraphs that already carry `\listtext`/`\pntext` markers in RTF (`src/clipboard_util.py`, `tests/test_word_list_double_marker.py`).
+- **Build**: `APP_VERSION` **3.1.11**; primary installer **`DirectTrans-Setup_v3.1.11.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
+
 ## v3.1.10
 - **Popup / Replace Hotfix**: Bind the replace exception message (`err_msg`) before scheduling the deferred Qt `restore_and_error` callback in `QtPopupWindow` (preventing Python 3's `except ... as e` cleanup from raising `NameError` when reporting replace failures), with deferred-callback regression tests (`tests/test_popup_lock.py`).
 - **Build**: `APP_VERSION` **3.1.10**; primary installer **`DirectTrans-Setup_v3.1.10.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
