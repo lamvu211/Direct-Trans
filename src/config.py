@@ -60,6 +60,21 @@ def local_config_path() -> str:
     return os.path.join(local_config_dir(), "config.json")
 
 
+def load_migration_meta() -> dict | None:
+    meta_path = os.path.join(local_config_dir(), "migration.json")
+    if not os.path.isfile(meta_path):
+        return None
+    data, err = _read_config_json(meta_path)
+    if err is not None or data is None:
+        return None
+    return data
+
+
+def roaming_keys_retired_marker_exists() -> bool:
+    roaming_dir = os.path.dirname(roaming_config_path())
+    return os.path.isfile(os.path.join(roaming_dir, "roaming_keys_retired.json"))
+
+
 def roaming_config_path() -> str:
     appdata = os.environ.get("APPDATA") or os.path.expanduser("~")
     return os.path.join(appdata, "DirectTrans", "config.json")
@@ -414,6 +429,8 @@ def run_config_migration_hook() -> str:
 
 
 class Config:
+    UPGRADE_NOTICE_SHOWN_KEY = "upgrade_notice_shown_for"
+
     DEFAULT_CONFIG = {
         "config_version": CONFIG_VERSION_V3,
         "translation_provider": DEFAULT_PROVIDER,
@@ -880,6 +897,50 @@ class Config:
     def set_popup_lock_enabled(self, enabled: bool) -> None:
         with self._lock:
             self.data["popup_lock_enabled"] = bool(enabled)
+            self.save()
+
+    def came_from_v2_migration(self) -> bool:
+        """True when config or sidecar files indicate an upgrade from pre-v3 schema."""
+        try:
+            pre = int(getattr(self, "_pre_bump_config_version", CONFIG_VERSION_V3))
+        except (TypeError, ValueError):
+            pre = CONFIG_VERSION_V3
+        if pre < CONFIG_VERSION_V3:
+            return True
+
+        meta = load_migration_meta()
+        if meta:
+            try:
+                from_schema = int(meta.get("from_schema", CONFIG_VERSION_V3))
+            except (TypeError, ValueError):
+                from_schema = CONFIG_VERSION_V3
+            if from_schema < CONFIG_VERSION_V3:
+                return True
+
+        if roaming_keys_retired_marker_exists():
+            return True
+
+        roaming_path = roaming_config_path()
+        if os.path.isfile(roaming_path):
+            roaming_data, roaming_err = _read_config_json(roaming_path)
+            if roaming_err is None and isinstance(roaming_data, dict):
+                if roaming_data.get("_roaming_secrets_retired") or roaming_data.get(
+                    "config_migrated_to_local"
+                ):
+                    return True
+        return False
+
+    def should_show_v2_upgrade_notice(self) -> bool:
+        with self._lock:
+            if self._was_created:
+                return False
+            if self.data.get(self.UPGRADE_NOTICE_SHOWN_KEY):
+                return False
+            return self.came_from_v2_migration()
+
+    def mark_v2_upgrade_notice_shown(self, app_version: str) -> None:
+        with self._lock:
+            self.data[self.UPGRADE_NOTICE_SHOWN_KEY] = str(app_version)
             self.save()
 
     def set_popup_window_size(self, width: int, height: int) -> None:

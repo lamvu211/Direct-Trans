@@ -60,6 +60,23 @@ QLineEdit#line {
 QFrame#card {
     border-radius: 10px;
 }
+QFrame#upgradeBanner {
+    border-radius: 8px;
+    padding: 2px 4px;
+    background-color: rgba(59, 130, 246, 0.12);
+    border: 1px solid rgba(59, 130, 246, 0.35);
+}
+QLabel#upgradeBannerLine {
+    font-size: 8.5pt;
+}
+QPushButton#upgradeBannerDismiss {
+    min-width: 28px;
+    max-width: 28px;
+    min-height: 28px;
+    max-height: 28px;
+    border-radius: 6px;
+    font-weight: 700;
+}
 QLabel#cardTitle {
     font-size: 8pt;
     font-weight: 700;

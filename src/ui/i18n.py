@@ -130,6 +130,17 @@ TRANSLATIONS = {
         'manual_tip': 'Mở hướng dẫn sử dụng',
         'feedback_tip': 'Gửi phản hồi / báo lỗi',
         'update_tip': 'Kiểm tra cập nhật mới',
+        'upgrade_banner_line1': 'DirectTrans đã được nâng cấp lên phiên bản mới (3.x).',
+        'upgrade_banner_line2': (
+            'Một số nhà cung cấp cũ (NVIDIA, OpenRouter, Mistral, OpenAI, Anthropic, Together) '
+            'đã được thay bằng 5 provider mới: Gemini, GroqCloud, Cohere, DeepSeek (paid), Google Free.'
+        ),
+        'upgrade_banner_line3': (
+            'API key cũ đã chuyển sang định dạng bảo mật mới; nếu provider bạn dùng đã được thay bằng Gemini, '
+            'hãy kiểm tra provider và nhập key trong Cài đặt.'
+        ),
+        'upgrade_banner_line4': 'Phím tắt, cấu hình và lịch sử dịch vẫn được giữ nguyên.',
+        'upgrade_banner_dismiss': 'Đóng thông báo nâng cấp',
     },
     'en': {
         'title': 'DirectTrans',
@@ -229,6 +240,17 @@ TRANSLATIONS = {
         'manual_tip': 'Open user manual',
         'feedback_tip': 'Send feedback or report issue',
         'update_tip': 'Check for updates',
+        'upgrade_banner_line1': 'DirectTrans has been upgraded to the new 3.x release.',
+        'upgrade_banner_line2': (
+            'Some older providers (NVIDIA, OpenRouter, Mistral, OpenAI, Anthropic, Together) '
+            'were replaced by five new ones: Gemini, GroqCloud, Cohere, DeepSeek (paid), and Google Free.'
+        ),
+        'upgrade_banner_line3': (
+            'Your old API keys were moved to the new secure format. If your provider was switched to Gemini, '
+            'open Settings to confirm the provider and enter your key.'
+        ),
+        'upgrade_banner_line4': 'Hotkeys, settings, and translation history are unchanged.',
+        'upgrade_banner_dismiss': 'Dismiss upgrade notice',
     },
     'ko': {
         'title': 'DirectTrans',
@@ -328,6 +350,17 @@ TRANSLATIONS = {
         'manual_tip': '사용 설명서 열기',
         'feedback_tip': '피드백 / 문제 신고',
         'update_tip': '업데이트 확인',
+        'upgrade_banner_line1': 'DirectTrans가 새 3.x 버전으로 업그레이드되었습니다.',
+        'upgrade_banner_line2': (
+            '이전 공급자(NVIDIA, OpenRouter, Mistral, OpenAI, Anthropic, Together)는 '
+            'Gemini, GroqCloud, Cohere, DeepSeek(유료), Google Free 다섯 가지로 교체되었습니다.'
+        ),
+        'upgrade_banner_line3': (
+            '이전 API 키는 새 보안 형식으로 옮겨졌습니다. 공급자가 Gemini로 바뀌었다면 '
+            '설정에서 공급자와 키를 확인하세요.'
+        ),
+        'upgrade_banner_line4': '단축키, 설정, 번역 기록은 그대로 유지됩니다.',
+        'upgrade_banner_dismiss': '업그레이드 안내 닫기',
     },
     'zh': {
         'title': 'DirectTrans',
@@ -426,6 +459,17 @@ TRANSLATIONS = {
         'manual_tip': '打开用户手册',
         'feedback_tip': '发送反馈 / 报告问题',
         'update_tip': '检查更新',
+        'upgrade_banner_line1': 'DirectTrans 已升级到新的 3.x 版本。',
+        'upgrade_banner_line2': (
+            '部分旧提供商（NVIDIA、OpenRouter、Mistral、OpenAI、Anthropic、Together）'
+            '已替换为五个新提供商：Gemini、GroqCloud、Cohere、DeepSeek（付费）、Google Free。'
+        ),
+        'upgrade_banner_line3': (
+            '旧 API 密钥已迁移到新的安全格式；若您的提供商已改为 Gemini，'
+            '请在设置中检查提供商并输入密钥。'
+        ),
+        'upgrade_banner_line4': '快捷键、设置和翻译历史均会保留。',
+        'upgrade_banner_dismiss': '关闭升级提示',
     },
     'ja': {
         'title': 'DirectTrans',
@@ -525,8 +569,27 @@ TRANSLATIONS = {
         'manual_tip': 'ユーザーマニュアルを開く',
         'feedback_tip': 'フィードバック / 問題を報告',
         'update_tip': '更新を確認',
+        'upgrade_banner_line1': 'DirectTrans は新しい 3.x にアップグレードされました。',
+        'upgrade_banner_line2': (
+            '旧プロバイダー（NVIDIA、OpenRouter、Mistral、OpenAI、Anthropic、Together）は、'
+            'Gemini、GroqCloud、Cohere、DeepSeek（有料）、Google Free の5つに置き換わりました。'
+        ),
+        'upgrade_banner_line3': (
+            '旧 API キーは新しい保護形式に移行済みです。プロバイダーが Gemini に変わった場合は、'
+            '設定でプロバイダーとキーを確認してください。'
+        ),
+        'upgrade_banner_line4': 'ショートカット、設定、翻訳履歴はそのままです。',
+        'upgrade_banner_dismiss': 'アップグレード通知を閉じる',
     }
 }
+
+UPGRADE_BANNER_TRANSLATION_KEYS = (
+    "upgrade_banner_line1",
+    "upgrade_banner_line2",
+    "upgrade_banner_line3",
+    "upgrade_banner_line4",
+    "upgrade_banner_dismiss",
+)
 
 
 def theme_label_for(lang_code: str, theme_id: str) -> str:
