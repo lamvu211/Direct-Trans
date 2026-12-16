@@ -6,6 +6,7 @@ import ctypes
 from ctypes import wintypes
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -132,6 +133,24 @@ _configure_win32_hook_signatures()
 
 def _is_qt_valid(obj) -> bool:
     return obj is not None and shiboken6.isValid(obj)
+
+
+# List lines from Word/PPT often use "\t" after the marker; QTextEdit default tab stops are very wide.
+_LIST_MARKER_TAB_RE = re.compile(
+    r"(?m)^( *)([•\u2022\u25E6\u25AA\u25CF\-*+]|\d{1,3}[.)])\t",
+)
+
+
+def format_popup_display_text(text: str) -> str:
+    """Display-only: tighten marker + tab gaps in the popup without changing stored translation."""
+
+    if not text or "\t" not in text:
+        return text
+
+    def _marker_tab_to_space(match: re.Match[str]) -> str:
+        return f"{match.group(1)}{match.group(2)} "
+
+    return _LIST_MARKER_TAB_RE.sub(_marker_tab_to_space, text)
 
 
 class _POINT(ctypes.Structure):
@@ -1070,7 +1089,7 @@ class QtPopupWindow:
 
         win.setFont(QFont(ui_font_family, 9))
         if self._state == STATE_READY and self.translated_text:
-            self.text_widget.setPlainText(self.translated_text)
+            self.text_widget.setPlainText(format_popup_display_text(self.translated_text))
         elif self._state == STATE_ERROR and self._error_message:
             self.text_widget.setPlainText(f"❌ {self._error_message}")
         elif loading:
@@ -1078,7 +1097,7 @@ class QtPopupWindow:
             self.text_widget.setPlainText(t["loading"])
         elif translated_text:
             self._state = STATE_READY
-            self.text_widget.setPlainText(translated_text)
+            self.text_widget.setPlainText(format_popup_display_text(translated_text))
         else:
             self._state = STATE_READY
 
@@ -1564,7 +1583,7 @@ class QtPopupWindow:
             self.sync_provider_from_config(provider_key)
         if not _is_qt_valid(self.text_widget) or not _is_qt_valid(self.window):
             return
-        self.text_widget.setPlainText(translated_text)
+        self.text_widget.setPlainText(format_popup_display_text(translated_text))
         self._sync_provider_notice()
         self._sync_action_buttons()
 
