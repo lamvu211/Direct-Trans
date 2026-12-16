@@ -540,7 +540,11 @@ class ClipboardUtil:
         )
         if original_rtf and not use_unicode_only:
             new_rtf = RTFManipulator.try_replace_text_preserve_format(
-                original_rtf, translated_text, target_lang, original_text=original_text
+                original_rtf,
+                translated_text,
+                target_lang,
+                original_text=original_text,
+                fg_process=fg_process,
             )
             if new_rtf is not None:
                 write_dict[CF_RTF] = new_rtf
@@ -968,15 +972,22 @@ class RTFManipulator:
         new_text: str,
         target_lang: str,
         original_text: str | None = None,
+        fg_process: str | None = None,
     ) -> bytes | None:
         from font_mapper import FontMapper
         new_font = FontMapper.get_font(target_lang)
         if original_text:
             new_text = ClipboardUtil.align_translated_line_structure(original_text, new_text)
         rtf_str = original_rtf.decode("latin-1", errors="replace").replace("\x00", "")
+        strip_markers = (fg_process or "").lower() == "winword.exe"
         try:
             result = RTFManipulator._do_rtf_replace(
-                rtf_str, new_text, new_font, original_text=original_text, target_lang=target_lang
+                rtf_str,
+                new_text,
+                new_font,
+                original_text=original_text,
+                target_lang=target_lang,
+                strip_word_list_markers=strip_markers,
             )
             return result.encode("latin-1", errors="replace")
         except (ValueError, Exception):
@@ -1267,10 +1278,28 @@ class RTFManipulator:
         base = norm.split("-")[0]
         return {"en": 0, "vi": 163, "ko": 129, "ja": 128, "zh": 134}.get(base, 0)
 
+    _WORD_LIST_MARKER_PREFIX_RE = re.compile(
+        r"^\s*(?:"
+        r"[•·▪◦‣⁃●○■□\*\-+]\s*"
+        r"|\d{1,3}[.)]\s*"
+        r"|[a-zA-Z][.)]\s+"
+        r"|[ivxlcdmIVXLCDM]+[.)]\s*"
+        r")"
+    )
+
+    @staticmethod
+    def _strip_leading_list_marker(line: str) -> str:
+        """Remove a leading plain-text list marker when Word list RTF already supplies one."""
+        m = RTFManipulator._WORD_LIST_MARKER_PREFIX_RE.match(line)
+        if m:
+            return line[m.end() :]
+        return line
+
     @staticmethod
     def _do_rtf_replace(rtf_str: str, new_text: str, new_font: str,
                          original_text: str | None = None,
-                         target_lang: str = "") -> str:
+                         target_lang: str = "",
+                         strip_word_list_markers: bool = False) -> str:
         """
         Replace text content in RTF while preserving control words and paragraph structure.
         """
@@ -1321,7 +1350,8 @@ class RTFManipulator:
         # 1. Group tokens into paragraphs by control words containing 'par' or 'line'
         paragraphs = []
         current_paragraph = []
-        
+        current_para_is_list = False
+
         group_depth = 0
         skip_depth = -1
         uc_stack = [uc_fallback]
@@ -1353,6 +1383,8 @@ class RTFManipulator:
                     if val.startswith('\\colortbl') or val.startswith('\\stylesheet') or val.startswith('\\info') or val.startswith('\\*') or val.startswith('\\pntext') or val.startswith('\\listtext'):
                         if skip_depth == -1:
                             skip_depth = group_depth
+                        if val.startswith('\\pntext') or val.startswith('\\listtext'):
+                            current_para_is_list = True
 
             in_skip = skip_depth != -1
             active_uc = uc_stack[-1]
@@ -1373,16 +1405,17 @@ class RTFManipulator:
                     is_break = True
 
             if is_break:
-                paragraphs.append((current_paragraph, token_value))
+                paragraphs.append((current_paragraph, token_value, current_para_is_list))
                 current_paragraph = []
+                current_para_is_list = False
             else:
                 current_paragraph.append((out_type, out_value, in_skip, active_uc))
-                
-        paragraphs.append((current_paragraph, None)) # Last paragraph (no trailing break)
+
+        paragraphs.append((current_paragraph, None, current_para_is_list))
 
         # 2. Extract original text lines that contain non-whitespace text
         text_paragraphs = []
-        for idx, (p_tokens, _) in enumerate(paragraphs):
+        for idx, (p_tokens, _, _list_item) in enumerate(paragraphs):
             p_text_parts = []
             for item in p_tokens:
                 t_type = item[0]
@@ -1405,12 +1438,14 @@ class RTFManipulator:
         # 4. Map translated lines to original text-containing paragraphs
         new_paragraphs = []
 
-        for idx, (p_tokens, p_break) in enumerate(paragraphs):
+        for idx, (p_tokens, p_break, para_is_list) in enumerate(paragraphs):
             # Check if this paragraph contains text in original
             has_text = idx in trans_by_text_para
             
             if has_text:
                 trans_line = trans_by_text_para[idx]
+                if strip_word_list_markers and para_is_list:
+                    trans_line = RTFManipulator._strip_leading_list_marker(trans_line)
                 
                 # Calculate total original text length in this paragraph
                 orig_text_parts = []
