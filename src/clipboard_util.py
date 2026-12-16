@@ -1286,6 +1286,12 @@ class RTFManipulator:
         r"|[ivxlcdmIVXLCDM]+[.)]\s*"
         r")"
     )
+    _WORD_LIST_LITERAL_LEAK_RE = re.compile(
+        r"^\s*(?:"
+        r"[•·▪◦‣⁃●○■□\*\-+]\t"
+        r"|\d{1,3}[.)]\t"
+        r")"
+    )
 
     @staticmethod
     def _strip_leading_list_marker(line: str) -> str:
@@ -1294,6 +1300,61 @@ class RTFManipulator:
         if m:
             return line[m.end() :]
         return line
+
+    @staticmethod
+    def _paragraph_visible_plain_text(p_tokens: list) -> str:
+        """Plain text for a paragraph, including visible controls like \\tab and \\bullet."""
+        parts: list[str] = []
+        for item in p_tokens:
+            t_type, t_val = item[0], item[1]
+            in_skip = item[2] if len(item) > 2 else False
+            if in_skip:
+                continue
+            if t_type == "text":
+                parts.append(t_val)
+            elif t_type == "control":
+                val = t_val.strip().lower()
+                if val == "\\tab":
+                    parts.append("\t")
+                    continue
+                visible = RTFManipulator._rtf_visible_control_to_text(t_val)
+                if visible is not None:
+                    parts.append(visible)
+        return "".join(parts)
+
+    @staticmethod
+    def _should_strip_word_list_markers(para_is_list: bool, p_tokens: list) -> bool:
+        if para_is_list:
+            return True
+        plain = RTFManipulator._paragraph_visible_plain_text(p_tokens)
+        return bool(RTFManipulator._WORD_LIST_LITERAL_LEAK_RE.match(plain))
+
+    @staticmethod
+    def _drop_leading_list_marker_tokens(p_tokens: list) -> list:
+        """Drop literal \\bullet/\\tab or leading marker chars leaked into paragraph body."""
+        result = list(p_tokens)
+        while result:
+            item = result[0]
+            t_type, t_val = item[0], item[1]
+            in_skip = item[2] if len(item) > 2 else False
+            if in_skip:
+                break
+            if t_type == "control":
+                val = t_val.strip().lower()
+                if val == "\\tab" or val.startswith("\\bullet"):
+                    result.pop(0)
+                    continue
+            if t_type == "text":
+                stripped = RTFManipulator._strip_leading_list_marker(t_val)
+                if stripped != t_val:
+                    if stripped:
+                        result[0] = (item[0], stripped, *item[2:])
+                    else:
+                        result.pop(0)
+                        continue
+                break
+            break
+        return result
 
     @staticmethod
     def _do_rtf_replace(rtf_str: str, new_text: str, new_font: str,
@@ -1444,26 +1505,25 @@ class RTFManipulator:
             
             if has_text:
                 trans_line = trans_by_text_para[idx]
-                if strip_word_list_markers and para_is_list:
+                should_strip = strip_word_list_markers and (
+                    RTFManipulator._should_strip_word_list_markers(para_is_list, p_tokens)
+                )
+                work_tokens = p_tokens
+                if should_strip:
                     trans_line = RTFManipulator._strip_leading_list_marker(trans_line)
-                
-                # Calculate total original text length in this paragraph
-                orig_text_parts = []
-                for item in p_tokens:
-                    t_type, t_val = item[0], item[1]
-                    if t_type == 'text':
-                        orig_text_parts.append(t_val)
-                orig_text_full = ''.join(orig_text_parts)
-                
+                    work_tokens = RTFManipulator._drop_leading_list_marker_tokens(
+                        p_tokens
+                    )
+
                 # Replace plain text tokens in this paragraph (merge by visual style)
                 new_p_tokens = []
-                style_runs = RTFManipulator._rtf_build_paragraph_style_runs(p_tokens)
+                style_runs = RTFManipulator._rtf_build_paragraph_style_runs(work_tokens)
                 span_to_chunk = RTFManipulator._rtf_split_translation_by_style_runs(
                     trans_line, style_runs
                 )
                 font_applied_in_para = False
 
-                for t_idx, item in enumerate(p_tokens):
+                for t_idx, item in enumerate(work_tokens):
                     t_type, t_val = item[0], item[1]
                     in_skip = item[2] if len(item) > 2 else False
                     active_uc = item[3] if len(item) > 3 else uc_fallback

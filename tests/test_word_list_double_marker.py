@@ -63,6 +63,66 @@ class TestWordListMarkerStrip(unittest.TestCase):
         visible = _rtf_body_visible_text(out).strip()
         self.assertEqual(visible, "1. Giới thiệu")
 
+    def test_three_line_list_without_trailing_par_on_last(self):
+        rtf = (
+            r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}"
+            r"\pard{\listtext\f1\bullet\tab}Line1\par"
+            r"\pard{\listtext\f1\bullet\tab}Line2\par"
+            r"\pard{\listtext\f1\bullet\tab}Line3"
+            r"}"
+        )
+        out = RTFManipulator._do_rtf_replace(
+            rtf,
+            "L1\nL2\n•\tL3",
+            "Arial",
+            original_text="Line1\nLine2\n•\tLine3",
+            target_lang="en",
+            strip_word_list_markers=True,
+        )
+        tail = out.split(r"Line2\par", 1)[-1]
+        self.assertIn(r"\f1 L3", tail)
+        self.assertNotRegex(tail, r"\\f\d+\s+•")
+
+    def test_tail_paragraph_literal_bullet_tab_without_listtext(self):
+        rtf = (
+            r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}"
+            r"\pard{\listtext\f1\bullet\tab}Line1\par"
+            r"\pard{\listtext\f1\bullet\tab}Line2\par"
+            r"\pard\f0 \bullet\tab Line3"
+            r"}"
+        )
+        out = RTFManipulator._do_rtf_replace(
+            rtf,
+            "L1\nL2\n•\tL3",
+            "Arial",
+            original_text="Line1\nLine2\n•\tLine3",
+            target_lang="en",
+            strip_word_list_markers=True,
+        )
+        tail = out.rsplit(r"\bullet", 1)[-1]
+        self.assertIn(r"\f1 L3", out)
+        self.assertNotIn(r"\bullet\tab }\f1", out)
+        self.assertNotIn(r"\bullet\tab \f1 L3", out)
+
+    def test_tail_paragraph_literal_number_tab_without_listtext(self):
+        rtf = (
+            r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}"
+            r"\pard{\listtext\f1 1.\tab}One\par"
+            r"\pard{\listtext\f1 2.\tab}Two\par"
+            r"\pard\f0 3.\tab Three"
+            r"}"
+        )
+        out = RTFManipulator._do_rtf_replace(
+            rtf,
+            "A\nB\n3.\tC",
+            "Arial",
+            original_text="One\nTwo\n3.\tThree",
+            target_lang="en",
+            strip_word_list_markers=True,
+        )
+        self.assertIn(r"\f1 C", out)
+        self.assertNotRegex(out, r"\\f\d+\s+3\.\s*\\tab\s*\\f\d+\s+C")
+
     def test_strip_disabled_preserves_marker(self):
         rtf = (
             r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}"
