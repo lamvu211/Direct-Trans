@@ -123,6 +123,58 @@ class TestWordListMarkerStrip(unittest.TestCase):
         self.assertIn(r"\f1 C", out)
         self.assertNotRegex(out, r"\\f\d+\s+3\.\s*\\tab\s*\\f\d+\s+C")
 
+    def test_tail_plain_rtf_strips_when_original_plain_has_tab_marker(self):
+        """QA case: RTF tail has no pntext; CF_UNICODETEXT line still has bullet+tab."""
+        rtf = (
+            r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}"
+            r"\pard{\pntext\f1\bullet\tab}The quick brown fox\par"
+            r"\pard{\pntext\f1\bullet\tab}Today is sunny\par"
+            r"\pard\f0 Translation should keep each bullet once."
+            r"}"
+        )
+        orig = (
+            "•\tThe quick brown fox\n"
+            "•\tToday is sunny\n"
+            "•\tTranslation should keep each bullet once."
+        )
+        trans = (
+            "•\tQuick\n"
+            "•\tSunny day\n"
+            "•\tKeep one bullet per line"
+        )
+        out = RTFManipulator._do_rtf_replace(
+            rtf,
+            trans,
+            "Arial",
+            original_text=orig,
+            target_lang="en",
+            strip_word_list_markers=True,
+        )
+        tail = out.split(r"Today is sunny\par", 1)[-1]
+        self.assertIn(r"\f1 Keep one bullet per line", tail)
+        self.assertNotRegex(tail, r"\\f\d+\s+•")
+
+    def test_tail_numbered_plain_rtf_strips_from_original_plain(self):
+        rtf = (
+            r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}"
+            r"\pard{\pntext\f1 1.\tab}One\par"
+            r"\pard{\pntext\f1 2.\tab}Two\par"
+            r"\pard\f0 Three"
+            r"}"
+        )
+        orig = "1.\tOne\n2.\tTwo\n3.\tThree"
+        trans = "1.\tA\n2.\tB\n3.\tC"
+        out = RTFManipulator._do_rtf_replace(
+            rtf,
+            trans,
+            "Arial",
+            original_text=orig,
+            target_lang="en",
+            strip_word_list_markers=True,
+        )
+        self.assertIn(r"\f1 C", out)
+        self.assertNotRegex(out, r"\\f\d+\s+3\.")
+
     def test_strip_disabled_preserves_marker(self):
         rtf = (
             r"{\rtf1\ansi{\fonttbl{\f0 Arial;}}"
