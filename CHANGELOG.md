@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.1.13
+- **Clipboard / Word RTF**: Use original `CF_UNICODETEXT` line tab-marker prefix (including letter and Roman numeral markers) to strip echoed list markers on Word RTF tail paragraphs that carry no list tokens, while keeping typed `1. Intro` lines (`src/clipboard_util.py`, `tests/test_word_list_double_marker.py`, #90).
+- **Build**: `APP_VERSION` **3.1.13**; primary installer **`DirectTrans-Setup_v3.1.13.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
+
 ## v3.1.12
 - **Clipboard / Word RTF**: Strip literal bullet/number+tab list marker leaks on the last paragraph without trailing `\par` when replacing Word RTF (`src/clipboard_util.py`, `tests/test_word_list_double_marker.py`, #90).
 - **Popup / Display**: Normalize list marker tabs (`marker + \t` → `marker + space`) for display only in `QtPopupWindow` via `format_popup_display_text`, keeping stored/copied/replaced text untouched (`src/ui/qt/popup_window.py`, `tests/test_popup_display_spacing.py`, #92).
