@@ -1290,6 +1290,8 @@ class RTFManipulator:
         r"^\s*(?:"
         r"[•·▪◦‣⁃●○■□\*\-+]\t"
         r"|\d{1,3}[.)]\t"
+        r"|[a-zA-Z][.)]\t"
+        r"|[ivxlcdmIVXLCDM]+[.)]\t"
         r")"
     )
 
@@ -1328,6 +1330,58 @@ class RTFManipulator:
             return True
         plain = RTFManipulator._paragraph_visible_plain_text(p_tokens)
         return bool(RTFManipulator._WORD_LIST_LITERAL_LEAK_RE.match(plain))
+
+    @staticmethod
+    def _should_strip_from_original_plain_line(orig_line: str | None) -> bool:
+        """True when clipboard plain text had a list marker + tab (not typed '1. Intro')."""
+        if not orig_line:
+            return False
+        return bool(RTFManipulator._WORD_LIST_LITERAL_LEAK_RE.match(orig_line))
+
+    @staticmethod
+    def _map_paragraphs_to_original_lines(
+        text_paragraphs: list, original_text: str | None
+    ) -> dict[int, str]:
+        if not original_text:
+            return {}
+        original_lines = RTFManipulator._nonempty_lines(original_text)
+        if not original_lines or not text_paragraphs:
+            return {}
+        if len(original_lines) == len(text_paragraphs):
+            return {
+                text_paragraphs[i][0]: original_lines[i]
+                for i in range(len(text_paragraphs))
+            }
+        mapped: dict[int, str] = {}
+        rtf_i = 0
+        for orig_line in original_lines:
+            if rtf_i >= len(text_paragraphs):
+                break
+            target = RTFManipulator._normalize_for_match(orig_line)
+            acc = ""
+            first_idx = None
+            matched = False
+            while rtf_i < len(text_paragraphs):
+                idx, p_text = text_paragraphs[rtf_i]
+                if first_idx is None:
+                    first_idx = idx
+                acc += p_text
+                acc_norm = RTFManipulator._normalize_for_match(acc)
+                if acc_norm == target or (
+                    target in acc_norm and len(acc_norm) <= len(target) + 40
+                ) or (
+                    acc_norm and acc_norm in target
+                ):
+                    mapped[first_idx] = orig_line
+                    rtf_i += 1
+                    matched = True
+                    break
+                if len(acc_norm) > len(target) + 80:
+                    break
+                rtf_i += 1
+            if not matched:
+                break
+        return mapped
 
     @staticmethod
     def _drop_leading_list_marker_tokens(p_tokens: list) -> list:
@@ -1496,6 +1550,10 @@ class RTFManipulator:
         if trans_by_text_para is None:
             raise ValueError("Cannot align translation lines to RTF paragraphs safely")
 
+        orig_line_by_para = RTFManipulator._map_paragraphs_to_original_lines(
+            text_paragraphs, original_text
+        )
+
         # 4. Map translated lines to original text-containing paragraphs
         new_paragraphs = []
 
@@ -1505,15 +1563,22 @@ class RTFManipulator:
             
             if has_text:
                 trans_line = trans_by_text_para[idx]
+                strip_from_rtf = RTFManipulator._should_strip_word_list_markers(
+                    para_is_list, p_tokens
+                )
+                strip_from_plain = RTFManipulator._should_strip_from_original_plain_line(
+                    orig_line_by_para.get(idx)
+                )
                 should_strip = strip_word_list_markers and (
-                    RTFManipulator._should_strip_word_list_markers(para_is_list, p_tokens)
+                    strip_from_rtf or strip_from_plain
                 )
                 work_tokens = p_tokens
                 if should_strip:
                     trans_line = RTFManipulator._strip_leading_list_marker(trans_line)
-                    work_tokens = RTFManipulator._drop_leading_list_marker_tokens(
-                        p_tokens
-                    )
+                    if strip_from_rtf:
+                        work_tokens = RTFManipulator._drop_leading_list_marker_tokens(
+                            p_tokens
+                        )
 
                 # Replace plain text tokens in this paragraph (merge by visual style)
                 new_p_tokens = []
