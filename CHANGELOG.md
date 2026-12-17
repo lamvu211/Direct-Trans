@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.1.16
+- **Installer / Desktop Shortcut (Upgrade Fix)**: Remove `Flags: checkedonce` on `[Tasks]` `desktopicon` and set `UsePreviousTasks=no` in `[Setup]` so **Create a desktop shortcut** is checked by default on both fresh installs and upgrades over existing installations (even when prior `PreviousData` did not select it), while `/MERGETASKS="!desktopicon"` still disables it; expanded `scripts/smoke_install.ps1` with upgrade-over-PreviousData default ON and upgrade `!desktopicon` OFF checks (`installer/directtrans.iss`, `scripts/smoke_install.ps1`, #99).
+- **Build**: `APP_VERSION` **3.1.16**; primary installer **`DirectTrans-Setup_v3.1.16.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
+
 ## v3.1.15
 - **Installer / Desktop Shortcut**: Default the **Create a desktop shortcut** (`desktopicon`) task to checked on fresh installs (`Flags: checkedonce`) while keeping `[Icons]` targeting `{app}\dtlauncher.exe` and `[Run] Launch DirectTrans`; added default / `!desktopicon` / `desktopicon` verification in `scripts/smoke_install.ps1` (`installer/directtrans.iss`, `scripts/smoke_install.ps1`, #97).
 - **Build**: `APP_VERSION` **3.1.15**; primary installer **`DirectTrans-Setup_v3.1.15.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).

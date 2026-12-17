@@ -528,7 +528,11 @@ try {
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $LocalAppData "DirectTrans"))) "/DELETEUSERDATA=1 did not delete %LOCALAPPDATA%\DirectTrans"
     $Results.Add("[PASS] Uninstall /DELETEUSERDATA=1: kept foreign HKCU Run, deleted %LOCALAPPDATA%\DirectTrans")
 
-    # 7. Verify desktopicon task overrides: /MERGETASKS="!desktopicon" (OFF) and /TASKS="desktopicon" (ON) + cleanup
+    # 7. Verify desktopicon task on fresh + upgrade installs:
+    #    - Fresh install with /MERGETASKS="!desktopicon" -> OFF (seeds PreviousData without desktopicon)
+    #    - Upgrade default (no /TASKS or /MERGETASKS) over PreviousData -> ON (DirectTrans.lnk -> dtlauncher.exe)
+    #    - Upgrade with /MERGETASKS="!desktopicon" -> OFF (respects explicit opt-out)
+    #    - Upgrade with /TASKS="desktopicon" -> ON + uninstall cleanup
     Assert-True (-not (Test-Path -LiteralPath $DesktopDirectTransLnk)) "Desktop shortcut still exists before !desktopicon test"
     $LogNoDesk = Join-Path $SmokeRoot "install_nodesk.log"
     $rcNoDesk = Invoke-InnoWait $SetupExe @(
@@ -538,6 +542,27 @@ try {
     )
     Assert-True ($rcNoDesk -eq 0) "Install with /MERGETASKS=`"!desktopicon`" exited with $rcNoDesk"
     Assert-True (-not (Test-Path -LiteralPath $DesktopDirectTransLnk)) "Desktop shortcut must NOT be created when /MERGETASKS=`"!desktopicon`" is passed"
+
+    $LogUpgradeDefaultDesk = Join-Path $SmokeRoot "install_upgrade_default_desk.log"
+    $rcUpgradeDefaultDesk = Invoke-InnoWait $SetupExe @(
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+        "/DIR=$InstallDir", "/LOGFILE=$LogUpgradeDefaultDesk"
+    )
+    Assert-True ($rcUpgradeDefaultDesk -eq 0) "Upgrade default install exited with $rcUpgradeDefaultDesk"
+    Assert-True (Test-Path -LiteralPath $DesktopDirectTransLnk) "Desktop shortcut must be created by default when upgrading over PreviousData"
+    $wsShellUpgrade = New-Object -ComObject WScript.Shell
+    $deskTargetUpgrade = $wsShellUpgrade.CreateShortcut($DesktopDirectTransLnk).TargetPath
+    Assert-True ($deskTargetUpgrade.Equals($RootLauncher, [System.StringComparison]::OrdinalIgnoreCase)) "Upgrade desktop shortcut target expected '$RootLauncher', got '$deskTargetUpgrade'"
+
+    Remove-Item -LiteralPath $DesktopDirectTransLnk -Force
+    $LogUpgradeNoDesk = Join-Path $SmokeRoot "install_upgrade_nodesk.log"
+    $rcUpgradeNoDesk = Invoke-InnoWait $SetupExe @(
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+        "/DIR=$InstallDir", "/LOGFILE=$LogUpgradeNoDesk",
+        '/MERGETASKS="!desktopicon"'
+    )
+    Assert-True ($rcUpgradeNoDesk -eq 0) "Upgrade with /MERGETASKS=`"!desktopicon`" exited with $rcUpgradeNoDesk"
+    Assert-True (-not (Test-Path -LiteralPath $DesktopDirectTransLnk)) "Desktop shortcut must NOT be created on upgrade when /MERGETASKS=`"!desktopicon`" is passed"
 
     $LogDesk = Join-Path $SmokeRoot "install_desk.log"
     $rcDesk = Invoke-InnoWait $SetupExe @(
@@ -555,7 +580,7 @@ try {
     $rcUn3 = Invoke-UninstallWait $UninsExe @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOGFILE=$LogUn3") $LogUn3
     Assert-True ($rcUn3 -eq 0) "Uninstall #3 exited with $rcUn3"
     Assert-True (-not (Test-Path -LiteralPath $DesktopDirectTransLnk)) "Desktop shortcut must be removed on cleanup uninstall"
-    $Results.Add('[PASS] desktopicon task: default=ON (DirectTrans.lnk -> dtlauncher.exe), /MERGETASKS="!desktopicon"=OFF, /TASKS="desktopicon"=ON, cleaned on uninstall')
+    $Results.Add('[PASS] desktopicon task: fresh=ON, upgrade-over-PreviousData default=ON (DirectTrans.lnk -> dtlauncher.exe), upgrade /MERGETASKS="!desktopicon"=OFF, /TASKS="desktopicon"=ON, cleaned on uninstall')
 
     foreach ($line in $Results) { Write-Host $line }
     Write-Host "SMOKE_SUITE_PASS=$($Results.Count)/$($Results.Count)"

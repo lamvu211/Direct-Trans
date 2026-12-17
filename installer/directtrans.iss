@@ -2,7 +2,7 @@
 ; Implements v3.0.0-app-install-spec.md and v3.0.0-update-contract.md
 
 #ifndef AppVersion
-  #define AppVersion "3.1.15"
+  #define AppVersion "3.1.16"
 #endif
 #ifndef AppExe
   #define AppExe "..\dist\DirectTrans_v" + AppVersion + ".exe"
@@ -19,6 +19,7 @@ AppVerName=DirectTrans v{#AppVersion}
 AppPublisher=DirectTrans
 DefaultDirName={localappdata}\Programs\DirectTrans
 UsePreviousAppDir=yes
+UsePreviousTasks=no
 DefaultGroupName=DirectTrans
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -43,7 +44,7 @@ ChangesEnvironment=no
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkedonce
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
 Source: "{#AppExe}"; DestDir: "{tmp}\payload"; DestName: "DirectTrans.exe"; Flags: ignoreversion dontcopy
