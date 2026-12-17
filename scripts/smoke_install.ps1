@@ -24,6 +24,10 @@ $SmokeKeepOtherLnk = Join-Path $DesktopDir "DirectTrans_SmokeKeep_Other.lnk"
 $SmokeOldProgramsLnk = Join-Path $ProgramsDir "DirectTrans_SmokeOld_v2.0.18.lnk"
 $SmokeOldSubLnk = Join-Path $StartMenuDir "DirectTrans_SmokeOld_Sub_v2.0.19.lnk"
 $SmokeOldTaskbarLnk = $null
+$DesktopDirectTransLnk = Join-Path $DesktopDir "DirectTrans.lnk"
+$DesktopLnkBackup = Join-Path $SmokeRoot "backup_desktop_DirectTrans.lnk"
+$StartMenuBackup = Join-Path $SmokeRoot "backup_startmenu"
+$UninstallRegPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{A9C5D7B2-6F4A-4B2E-9D1C-3E8F7A2B4C1D}_is1"
 $RunKeyPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $RunValueName = "DirectTrans"
 $LegacyExtraRunName = "DirectTrans_v2.0.18"
@@ -31,7 +35,7 @@ $NonDirectTransRunName = "SmokeNonDirectTransApp"
 
 New-Item -ItemType Directory -Path $LocalAppData, $RoamingAppData -Force | Out-Null
 
-# Snapshot existing HKCU Run value and Start Menu state
+# Snapshot existing HKCU Run value, Start Menu, Desktop shortcut, and Inno Uninstall PreviousData
 $HadRunBefore = $false
 $OldRunValue = $null
 if (Test-Path -LiteralPath $RunKeyPath) {
@@ -42,6 +46,29 @@ if (Test-Path -LiteralPath $RunKeyPath) {
     }
 }
 $HadStartMenuBefore = Test-Path -LiteralPath $StartMenuDir
+if ($HadStartMenuBefore) {
+    New-Item -ItemType Directory -Path $StartMenuBackup -Force | Out-Null
+    Copy-Item -Path (Join-Path $StartMenuDir "*") -Destination $StartMenuBackup -Recurse -Force -ErrorAction SilentlyContinue
+}
+$HadDesktopLnkBefore = Test-Path -LiteralPath $DesktopDirectTransLnk
+if ($HadDesktopLnkBefore) {
+    Copy-Item -LiteralPath $DesktopDirectTransLnk -Destination $DesktopLnkBackup -Force
+    Remove-Item -LiteralPath $DesktopDirectTransLnk -Force
+}
+$HadUninstallRegBefore = $false
+$OldUninstallRegEntries = @()
+if (Test-Path -LiteralPath $UninstallRegPath) {
+    $HadUninstallRegBefore = $true
+    $regKey = Get-Item -LiteralPath $UninstallRegPath
+    foreach ($valName in $regKey.GetValueNames()) {
+        $OldUninstallRegEntries += [pscustomobject]@{
+            Name  = $valName
+            Value = $regKey.GetValue($valName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            Kind  = $regKey.GetValueKind($valName)
+        }
+    }
+    Remove-Item -LiteralPath $UninstallRegPath -Force
+}
 
 $OrigLocal = $env:LOCALAPPDATA
 $OrigRoaming = $env:APPDATA
@@ -190,7 +217,11 @@ try {
     $OtherRunAfter1 = Get-ItemProperty -LiteralPath $RunKeyPath -Name $NonDirectTransRunName -ErrorAction SilentlyContinue
     Assert-True ($null -ne $OtherRunAfter1 -and $OtherRunAfter1.$NonDirectTransRunName -eq '"C:\Windows\System32\notepad.exe"') "Non-DirectTrans HKCU Run entry must NOT be deleted"
     Assert-True (Test-Path -LiteralPath (Join-Path $StartMenuDir "DirectTrans.lnk")) "Start Menu shortcut missing"
-    $Results.Add("[PASS] Install #1 + killed external DirectTrans_v2.0.19.exe + cleaned legacy HKCU Run (auto_start=false) + immutable gen1=$Gen1Name")
+    Assert-True (Test-Path -LiteralPath $DesktopDirectTransLnk) "Desktop shortcut DirectTrans.lnk missing on default install"
+    $wsShell = New-Object -ComObject WScript.Shell
+    $desktopTarget = $wsShell.CreateShortcut($DesktopDirectTransLnk).TargetPath
+    Assert-True ($desktopTarget.Equals($RootLauncher, [System.StringComparison]::OrdinalIgnoreCase)) "Desktop shortcut target expected '$RootLauncher', got '$desktopTarget'"
+    $Results.Add("[PASS] Install #1 + desktopicon default ON ($desktopTarget) + killed external DirectTrans_v2.0.19.exe + cleaned legacy HKCU Run (auto_start=false) + immutable gen1=$Gen1Name")
 
     # Verify legacy portable shortcuts (DirectTrans_v*.exe) were cleaned while dtlauncher.exe / unrelated shortcuts and target exe remain
     Assert-True (-not (Test-Path -LiteralPath $SmokeOldDesktopLnk)) "Desktop legacy shortcut $SmokeOldDesktopLnk must be deleted"
@@ -478,6 +509,7 @@ try {
     Assert-True (-not (Test-Path -LiteralPath $RootLauncher)) "dtlauncher.exe not deleted on uninstall"
     Assert-True (-not (Test-Path -LiteralPath $CurrentPath)) "current.json not deleted on uninstall"
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $InstallDir "generations"))) "generations not deleted on uninstall"
+    Assert-True (-not (Test-Path -LiteralPath $DesktopDirectTransLnk)) "Desktop shortcut DirectTrans.lnk not deleted on uninstall"
     $RunAfterUn1 = Get-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName -ErrorAction SilentlyContinue
     Assert-True ($null -eq $RunAfterUn1) "Matching HKCU Run entry was not removed on uninstall (got '$($RunAfterUn1.$RunValueName)')"
     Assert-True (Test-Path -LiteralPath $LocalCfgPath) "Default uninstall must preserve LocalAppData config.json"
@@ -496,6 +528,35 @@ try {
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $LocalAppData "DirectTrans"))) "/DELETEUSERDATA=1 did not delete %LOCALAPPDATA%\DirectTrans"
     $Results.Add("[PASS] Uninstall /DELETEUSERDATA=1: kept foreign HKCU Run, deleted %LOCALAPPDATA%\DirectTrans")
 
+    # 7. Verify desktopicon task overrides: /MERGETASKS="!desktopicon" (OFF) and /TASKS="desktopicon" (ON) + cleanup
+    Assert-True (-not (Test-Path -LiteralPath $DesktopDirectTransLnk)) "Desktop shortcut still exists before !desktopicon test"
+    $LogNoDesk = Join-Path $SmokeRoot "install_nodesk.log"
+    $rcNoDesk = Invoke-InnoWait $SetupExe @(
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+        "/DIR=$InstallDir", "/LOGFILE=$LogNoDesk",
+        '/MERGETASKS="!desktopicon"'
+    )
+    Assert-True ($rcNoDesk -eq 0) "Install with /MERGETASKS=`"!desktopicon`" exited with $rcNoDesk"
+    Assert-True (-not (Test-Path -LiteralPath $DesktopDirectTransLnk)) "Desktop shortcut must NOT be created when /MERGETASKS=`"!desktopicon`" is passed"
+
+    $LogDesk = Join-Path $SmokeRoot "install_desk.log"
+    $rcDesk = Invoke-InnoWait $SetupExe @(
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+        "/DIR=$InstallDir", "/LOGFILE=$LogDesk",
+        '/TASKS="desktopicon"'
+    )
+    Assert-True ($rcDesk -eq 0) "Install with /TASKS=`"desktopicon`" exited with $rcDesk"
+    Assert-True (Test-Path -LiteralPath $DesktopDirectTransLnk) "Desktop shortcut must be created when /TASKS=`"desktopicon`" is passed"
+    $wsShellDesk = New-Object -ComObject WScript.Shell
+    $deskTargetExplicit = $wsShellDesk.CreateShortcut($DesktopDirectTransLnk).TargetPath
+    Assert-True ($deskTargetExplicit.Equals($RootLauncher, [System.StringComparison]::OrdinalIgnoreCase)) "Explicit desktop shortcut target expected '$RootLauncher', got '$deskTargetExplicit'"
+
+    $LogUn3 = Join-Path $SmokeRoot "uninst3.log"
+    $rcUn3 = Invoke-UninstallWait $UninsExe @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOGFILE=$LogUn3") $LogUn3
+    Assert-True ($rcUn3 -eq 0) "Uninstall #3 exited with $rcUn3"
+    Assert-True (-not (Test-Path -LiteralPath $DesktopDirectTransLnk)) "Desktop shortcut must be removed on cleanup uninstall"
+    $Results.Add('[PASS] desktopicon task: default=ON (DirectTrans.lnk -> dtlauncher.exe), /MERGETASKS="!desktopicon"=OFF, /TASKS="desktopicon"=ON, cleaned on uninstall')
+
     foreach ($line in $Results) { Write-Host $line }
     Write-Host "SMOKE_SUITE_PASS=$($Results.Count)/$($Results.Count)"
 }
@@ -504,10 +565,13 @@ finally {
     $env:LOCALAPPDATA = $OrigLocal
     $env:APPDATA = $OrigRoaming
 
-    foreach ($lnk in @($SmokeOldDesktopLnk, $SmokeKeepLauncherLnk, $SmokeKeepOtherLnk, $SmokeOldProgramsLnk, $SmokeOldSubLnk, $SmokeOldTaskbarLnk)) {
+    foreach ($lnk in @($SmokeOldDesktopLnk, $SmokeKeepLauncherLnk, $SmokeKeepOtherLnk, $SmokeOldProgramsLnk, $SmokeOldSubLnk, $SmokeOldTaskbarLnk, $DesktopDirectTransLnk)) {
         if ($lnk -and (Test-Path -LiteralPath $lnk)) {
             Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue
         }
+    }
+    if ($HadDesktopLnkBefore -and (Test-Path -LiteralPath $DesktopLnkBackup)) {
+        Copy-Item -LiteralPath $DesktopLnkBackup -Destination $DesktopDirectTransLnk -Force -ErrorAction SilentlyContinue
     }
 
     Remove-ItemProperty -LiteralPath $RunKeyPath -Name $LegacyExtraRunName -ErrorAction SilentlyContinue
@@ -518,8 +582,20 @@ finally {
     } else {
         Remove-ItemProperty -LiteralPath $RunKeyPath -Name $RunValueName -ErrorAction SilentlyContinue
     }
-    if (-not $HadStartMenuBefore -and (Test-Path -LiteralPath $StartMenuDir)) {
+    if ($HadStartMenuBefore -and (Test-Path -LiteralPath $StartMenuBackup)) {
+        New-Item -ItemType Directory -Path $StartMenuDir -Force | Out-Null
+        Copy-Item -Path (Join-Path $StartMenuBackup "*") -Destination $StartMenuDir -Recurse -Force -ErrorAction SilentlyContinue
+    } elseif (-not $HadStartMenuBefore -and (Test-Path -LiteralPath $StartMenuDir)) {
         Remove-Item -LiteralPath $StartMenuDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if (Test-Path -LiteralPath $UninstallRegPath) {
+        Remove-Item -LiteralPath $UninstallRegPath -Force -ErrorAction SilentlyContinue
+    }
+    if ($HadUninstallRegBefore) {
+        New-Item -Path $UninstallRegPath -Force | Out-Null
+        foreach ($entry in $OldUninstallRegEntries) {
+            New-ItemProperty -LiteralPath $UninstallRegPath -Name $entry.Name -Value $entry.Value -PropertyType $entry.Kind -Force | Out-Null
+        }
     }
     Remove-Item -LiteralPath $SmokeRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
