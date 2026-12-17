@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.1.17
+- **Installer / Uninstall Dialog UI**: Redesigned the custom Uninstall confirmation dialog in `InitializeUninstall()` (`installer/directtrans.iss`) to eliminate double-DPI form oversizing (`CreateCustomForm` vs `ScaleX`/`ScaleY`), added a fixed `bsDialog` layout with stock warning icon, bold title, auto-sized description, `TBevel` divider, symmetric footer (`Continue` default + `Cancel` right-aligned), and dynamic `ClientHeight` fit (#100).
+- **Build**: `APP_VERSION` **3.1.17**; primary installer **`DirectTrans-Setup_v3.1.17.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
+
 ## v3.1.16
 - **Installer / Desktop Shortcut (Upgrade Fix)**: Remove `Flags: checkedonce` on `[Tasks]` `desktopicon` and set `UsePreviousTasks=no` in `[Setup]` so **Create a desktop shortcut** is checked by default on both fresh installs and upgrades over existing installations (even when prior `PreviousData` did not select it), while `/MERGETASKS="!desktopicon"` still disables it; expanded `scripts/smoke_install.ps1` with upgrade-over-PreviousData default ON and upgrade `!desktopicon` OFF checks (`installer/directtrans.iss`, `scripts/smoke_install.ps1`, #99).
 - **Build**: `APP_VERSION` **3.1.16**; primary installer **`DirectTrans-Setup_v3.1.16.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).

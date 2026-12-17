@@ -2,7 +2,7 @@
 ; Implements v3.0.0-app-install-spec.md and v3.0.0-update-contract.md
 
 #ifndef AppVersion
-  #define AppVersion "3.1.16"
+  #define AppVersion "3.1.17"
 #endif
 #ifndef AppExe
   #define AppExe "..\dist\DirectTrans_v" + AppVersion + ".exe"
@@ -1382,52 +1382,111 @@ end;
 function InitializeUninstall(): Boolean;
 var
   OkBtn, CancelBtn: TNewButton;
-  Lbl: TNewStaticText;
+  TitleLbl, DescLbl: TNewStaticText;
+  IconImg: TBitmapImage;
+  Divider: TBevel;
+  PadX, PadY, IconSize, TextLeft, ContentWidth, BodyBottom: Integer;
+  BtnW, BtnH, BtnGap, FooterPadY, FooterTop: Integer;
 begin
   Result := True;
   GLogFile := GetParamVal('LOGFILE', '');
   GDeleteUserData := (GetParamVal('DELETEUSERDATA', '0') = '1');
 
   if (not GDeleteUserData) and (not UninstallSilent()) then begin
-    GUninstallForm := CreateCustomForm(ScaleX(420), ScaleY(150), False, False);
+    PadX := ScaleX(20);
+    PadY := ScaleY(18);
+    IconSize := ScaleX(32);
+    BtnH := ScaleY(28);
+    BtnGap := ScaleX(8);
+    FooterPadY := ScaleY(12);
+
+    GUninstallForm := CreateCustomForm(100, 100, True, True);
     try
       GUninstallForm.Caption := 'Uninstall DirectTrans';
+      GUninstallForm.BorderStyle := bsDialog;
       GUninstallForm.Position := poScreenCenter;
+      GUninstallForm.ClientWidth := ScaleX(430);
 
-      Lbl := TNewStaticText.Create(GUninstallForm);
-      Lbl.Parent := GUninstallForm;
-      Lbl.Left := ScaleX(16);
-      Lbl.Top := ScaleY(16);
-      Lbl.Width := ScaleX(388);
-      Lbl.AutoSize := True;
-      Lbl.WordWrap := True;
-      Lbl.Caption := 'DirectTrans application files will be removed. Your settings, API keys, and logs are kept by default.';
+      IconImg := TBitmapImage.Create(GUninstallForm);
+      IconImg.Parent := GUninstallForm;
+      IconImg.Left := PadX;
+      IconImg.Top := PadY;
+      IconImg.Width := IconSize;
+      IconImg.Height := IconSize;
+      InitializeBitmapImageFromStockIcon(IconImg, SIID_WARNING, clNone, []);
+
+      TextLeft := PadX + IconSize + ScaleX(14);
+      ContentWidth := GUninstallForm.ClientWidth - TextLeft - PadX;
+
+      TitleLbl := TNewStaticText.Create(GUninstallForm);
+      TitleLbl.Parent := GUninstallForm;
+      TitleLbl.Left := TextLeft;
+      TitleLbl.Top := PadY;
+      TitleLbl.Width := ContentWidth;
+      TitleLbl.AutoSize := True;
+      TitleLbl.Font.Style := [fsBold];
+      TitleLbl.Font.Size := GUninstallForm.Font.Size + 2;
+      TitleLbl.Caption := 'Uninstall DirectTrans';
+
+      DescLbl := TNewStaticText.Create(GUninstallForm);
+      DescLbl.Parent := GUninstallForm;
+      DescLbl.Left := TextLeft;
+      DescLbl.Top := TitleLbl.Top + TitleLbl.Height + ScaleY(8);
+      DescLbl.Width := ContentWidth;
+      DescLbl.AutoSize := False;
+      DescLbl.WordWrap := True;
+      DescLbl.Caption := 'DirectTrans application files will be removed from this computer. Your settings, API keys, and logs are kept by default.';
+      DescLbl.AdjustHeight();
+
+      BodyBottom := DescLbl.Top + DescLbl.Height;
+      if (IconImg.Top + IconImg.Height) > BodyBottom then
+        BodyBottom := IconImg.Top + IconImg.Height;
 
       GUninstallDataCheckBox := TNewCheckBox.Create(GUninstallForm);
       GUninstallDataCheckBox.Parent := GUninstallForm;
-      GUninstallDataCheckBox.Left := ScaleX(16);
-      GUninstallDataCheckBox.Top := ScaleY(66);
-      GUninstallDataCheckBox.Width := ScaleX(388);
+      GUninstallDataCheckBox.Left := TextLeft;
+      GUninstallDataCheckBox.Top := BodyBottom + ScaleY(14);
+      GUninstallDataCheckBox.Width := ContentWidth;
+      GUninstallDataCheckBox.Height := ScaleY(20);
       GUninstallDataCheckBox.Caption := 'Delete user data (config, API keys, logs, updates)';
       GUninstallDataCheckBox.Checked := False;
 
+      Divider := TBevel.Create(GUninstallForm);
+      Divider.Parent := GUninstallForm;
+      Divider.Left := 0;
+      Divider.Top := GUninstallDataCheckBox.Top + GUninstallDataCheckBox.Height + ScaleY(16);
+      Divider.Width := GUninstallForm.ClientWidth;
+      Divider.Height := ScaleY(2);
+      Divider.Shape := bsTopLine;
+
+      FooterTop := Divider.Top + Divider.Height + FooterPadY;
+
+      BtnW := GUninstallForm.CalculateButtonWidth(['Continue', 'Cancel']);
+      if BtnW < ScaleX(84) then
+        BtnW := ScaleX(84);
+
+      CancelBtn := TNewButton.Create(GUninstallForm);
+      CancelBtn.Parent := GUninstallForm;
+      CancelBtn.Width := BtnW;
+      CancelBtn.Height := BtnH;
+      CancelBtn.Left := GUninstallForm.ClientWidth - PadX - BtnW;
+      CancelBtn.Top := FooterTop;
+      CancelBtn.Caption := 'Cancel';
+      CancelBtn.ModalResult := mrCancel;
+      CancelBtn.Cancel := True;
+
       OkBtn := TNewButton.Create(GUninstallForm);
       OkBtn.Parent := GUninstallForm;
-      OkBtn.Left := ScaleX(244);
-      OkBtn.Top := ScaleY(108);
-      OkBtn.Width := ScaleX(75);
+      OkBtn.Width := BtnW;
+      OkBtn.Height := BtnH;
+      OkBtn.Left := CancelBtn.Left - BtnGap - BtnW;
+      OkBtn.Top := FooterTop;
       OkBtn.Caption := 'Continue';
       OkBtn.ModalResult := mrOk;
       OkBtn.Default := True;
 
-      CancelBtn := TNewButton.Create(GUninstallForm);
-      CancelBtn.Parent := GUninstallForm;
-      CancelBtn.Left := ScaleX(329);
-      CancelBtn.Top := ScaleY(108);
-      CancelBtn.Width := ScaleX(75);
-      CancelBtn.Caption := 'Cancel';
-      CancelBtn.ModalResult := mrCancel;
-      CancelBtn.Cancel := True;
+      GUninstallForm.ClientHeight := FooterTop + BtnH + FooterPadY;
+      GUninstallForm.ActiveControl := OkBtn;
 
       if GUninstallForm.ShowModal() = mrOk then
         GDeleteUserData := GUninstallDataCheckBox.Checked
