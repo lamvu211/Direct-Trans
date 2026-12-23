@@ -12,6 +12,16 @@ _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？])(?<!\d\.)\s+")
 _LIST_ITEM_SPLIT_RE = re.compile(r"\s+(?=\d{1,3}[.)]\s)")
 _NUMBERED_LIST_LINE_RE = re.compile(r"^(?P<num>\d{1,3})[.)]\s+")
 _ORIG_LINE_CONTINUATION_RE = re.compile(r"[,，、]$")
+_POSTFIX_TAIL_RE = re.compile(
+    r"\s+("
+    r"Trân trọng\.?"
+    r"|That is all\.?"
+    r"|Best regards,?\.?"
+    r"|Sincerely,?\.?"
+    r"|Regards,?\.?"
+    r")\s*$",
+    re.IGNORECASE,
+)
 
 _LAYOUT_HEAL_WARNING = (
     "Line count differed from source; applied sentence-aware line split."
@@ -83,6 +93,44 @@ def _trans_nonempty_numbered_items(trans_nonempty: list[str]) -> list[str]:
     ]
 
 
+def _looks_like_postfix_closing(sentence: str) -> bool:
+    s = sentence.strip()
+    if not s or len(s) > 80:
+        return False
+    if _NUMBERED_LIST_LINE_RE.match(s):
+        return False
+    return bool(re.search(r"[.!?。！？]$", s))
+
+
+def _split_merged_postfix_from_numbered_line(
+    numbered_line: str, *, expect_postfix: bool
+) -> tuple[str, str | None]:
+    """When the model appends the closing line to the last list item, peel it off."""
+    if not expect_postfix:
+        return numbered_line, None
+    stripped = numbered_line.strip()
+    match = _NUMBERED_LIST_LINE_RE.match(stripped)
+    if not match:
+        return numbered_line, None
+    prefix = stripped[: match.end()]
+    body = stripped[match.end() :].strip()
+    if not body:
+        return numbered_line, None
+
+    tail = _POSTFIX_TAIL_RE.search(body)
+    if tail:
+        item_part = body[: tail.start()].rstrip()
+        if item_part:
+            return f"{prefix}{item_part}".rstrip(), tail.group(1).strip()
+
+    sentences = split_into_sentences(body)
+    if len(sentences) >= 2 and _looks_like_postfix_closing(sentences[-1]):
+        item_part = " ".join(sentences[:-1]).strip()
+        if item_part:
+            return f"{prefix}{item_part}".rstrip(), sentences[-1].strip()
+    return numbered_line, None
+
+
 def _group_soft_wrapped_orig_lines(
     orig: list[str], orig_indices: list[int]
 ) -> list[list[int]]:
@@ -123,7 +171,8 @@ def _place_trans_lines_on_orig_slots(
                 for idx, sentence in zip(group, sentences):
                     out[idx] = sentence
             else:
-                out[group[-1]] = tline
+                # One model line for a soft-wrapped source span: avoid a blank first row.
+                out[group[0]] = tline
         return True
     flat_idx = [i for group in slot_groups for i in group]
     if len(trans_lines) == len(flat_idx):
@@ -151,7 +200,7 @@ def _try_align_numbered_list_anchors(
     if not list_orig_idx:
         return None
 
-    trans_list = _trans_nonempty_numbered_items(trans_nonempty)
+    trans_list = list(_trans_nonempty_numbered_items(trans_nonempty))
     if len(trans_list) != len(list_orig_idx):
         return None
 
@@ -170,6 +219,14 @@ def _try_align_numbered_list_anchors(
     list_end_t = trans_nonempty.index(trans_list[-1]) + 1
     prefix_trans = trans_nonempty[:list_start_t]
     postfix_trans = trans_nonempty[list_end_t:]
+
+    if postfix_orig_idx and not postfix_trans:
+        trimmed_last, closing = _split_merged_postfix_from_numbered_line(
+            trans_list[-1], expect_postfix=True
+        )
+        if closing:
+            trans_list[-1] = trimmed_last
+            postfix_trans = [closing]
 
     out: list[str] = [""] * len(orig)
 

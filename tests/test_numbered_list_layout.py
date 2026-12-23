@@ -156,6 +156,70 @@ Trân trọng."""
         ]
         self.assertEqual(aligned_blanks, self._orig_blank_indices())
 
+    def _assert_blank_structure(self, trans: str) -> None:
+        aligned, _ = align_translated_line_structure_with_meta(SOURCE, trans)
+        aligned_blanks = [
+            i
+            for i, line in enumerate(_split_logical_lines(aligned))
+            if not line.strip()
+        ]
+        self.assertEqual(aligned_blanks, self._orig_blank_indices())
+        lines = _split_logical_lines(aligned)
+        self.assertTrue(lines[12].startswith("5. Users Manual Evaluation"))
+        self.assertNotRegex(lines[12], r"(Trân trọng\.|That is all\.)")
+
+    def test_issue_110_closing_merged_on_item_five_gemini_vi(self):
+        merged_five = (
+            "5. Users Manual Evaluation(QA Only): Khớp sách hướng dẫn/sản phẩm thực tế "
+            "→ Không đạt do không khớp sản phẩm thực tế. Trân trọng."
+        )
+        without_five = "\n".join(
+            line
+            for line in MERGED_GEMINI_VI.split("\n")
+            if not line.strip().startswith("5.")
+            and line.strip() != "Trân trọng."
+        )
+        trans = without_five.rstrip() + "\n" + merged_five
+        self._assert_blank_structure(trans)
+        lines = _split_logical_lines(
+            align_translated_line_structure_with_meta(SOURCE, trans)[0]
+        )
+        self.assertEqual(lines[14], "Trân trọng.")
+
+    def test_issue_110_closing_merged_on_item_five_groq_en(self):
+        trans = """Dear Senior Manager Kim Jin-hong
+
+Hello. I am Won Hong-joo from the Quality Team.
+Thank you for your support.
+
+I understand the history regarding the weight discrepancy you mentioned, however the product weight items in the PR Test plan are as follows. Please review additional countermeasures.
+
+1. MRT verification Test: Net/Gross weight specification
+2. OQC Report: Product measured value management → NG Report issuance
+3. CS Verification / Specification Inspection Report: Spec alignment → Spec misalignment failure
+4. Outward Prints Check List: Spec alignment → Spec misalignment failure
+5. Users Manual Evaluation(QA Only): Manual/actual alignment → Actual misalignment failure. That is all."""
+        self._assert_blank_structure(trans)
+        lines = _split_logical_lines(
+            align_translated_line_structure_with_meta(SOURCE, trans)[0]
+        )
+        self.assertEqual(lines[14], "That is all.")
+
+    def test_issue_110_closing_merged_on_item_five_deepseek_en(self):
+        trans = """Dear Mr. Kim Jin-hong,
+
+Hello. This is Won Hong-joo from Quality.
+Thanks for your help.
+
+I understood the weight variance history, but the PR Test plan product weight items are listed below. Please add countermeasures.
+
+1. MRT verification Test: Net/Gross weight spec
+2. OQC Report: Measured values → NG report
+3. CS Verification / Specification Inspection Report: Spec match → Fail
+4. Outward Prints Check List: Spec match → Fail
+5. Users Manual Evaluation (QA Only): Manual vs unit match → Fail. That is all."""
+        self._assert_blank_structure(trans)
+
 
 if __name__ == "__main__":
     unittest.main()
