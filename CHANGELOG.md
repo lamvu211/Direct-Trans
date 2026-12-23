@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.1.22
+- **Translation / Layout Heal**: When translated line count matches the source, still run numbered-list anchor alignment and closing postfix split (fixes groq_en_2 blank drift and merged sign-off on item 5); assign wrapped header text to the first source row when sentence count exceeds soft-wrap groups (#110, #114).
+- **Build**: `APP_VERSION` **3.1.22**; primary installer **`DirectTrans-Setup_v3.1.22.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
+
 ## v3.1.21
 - **Translation / Layout Heal**: Do not abort numbered-list anchor alignment when header line counts differ — pack/split prefix text onto the original slots (`_flexible_place_trans_on_orig_region`) and split soft-wrapped rows without leaving blank holes, keeping list markers anchored (`src/translation/layout.py`, `tests/test_numbered_list_layout.py`, #110).
 - **Build**: `APP_VERSION` **3.1.21**; primary installer **`DirectTrans-Setup_v3.1.21.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).

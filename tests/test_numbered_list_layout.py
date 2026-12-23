@@ -9,6 +9,7 @@ import unittest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
 from translation.layout import (
+    _assign_trans_line_to_group,
     _split_logical_lines,
     align_translated_line_structure_with_meta,
     finalize_translation_output,
@@ -185,6 +186,43 @@ Trân trọng."""
             align_translated_line_structure_with_meta(SOURCE, trans)[0]
         )
         self.assertEqual(lines[14], "Trân trọng.")
+
+    def test_v3122_equal_line_count_still_runs_anchor_groq_en_2(self):
+        """15 translated lines with misplaced blank + closing on item 5 (groq_en_2)."""
+        trans = """Dear Senior Manager Kim Jin-hong
+
+Hello. I am Won Hong-joo from the Quality Team.
+Thank you for your support.
+
+I understand the history regarding the weight discrepancy you mentioned, however the product weight items in the PR Test plan are as follows. Please review additional countermeasures.
+
+1. MRT verification Test: Net/Gross weight specification
+2. OQC Report: Product measured value management → NG Report issuance
+3. CS Verification / Specification Inspection Report: Spec alignment → Spec misalignment failure
+4. Outward Prints Check List: Spec alignment → Spec misalignment failure
+
+5. Users Manual Evaluation(QA Only): Manual/actual alignment → Actual misalignment failure. That is all.
+
+"""
+        self.assertEqual(len(_split_logical_lines(SOURCE)), len(_split_logical_lines(trans)))
+        self._assert_blank_structure(trans)
+        lines = _split_logical_lines(
+            align_translated_line_structure_with_meta(SOURCE, trans)[0]
+        )
+        self.assertEqual(lines[14].strip(), "That is all.")
+
+    def test_v3122_three_sentences_on_two_row_wrap_no_leading_blank(self):
+        out = [""] * 15
+        group = [5, 6]
+        _assign_trans_line_to_group(
+            out,
+            group,
+            "I understood the history. PR items are listed below. Please add countermeasures.",
+        )
+        self.assertTrue(out[5].strip())
+        self.assertTrue(out[6].strip())
+        self.assertIn("understood", out[5].lower())
+        self.assertIn("countermeasures", out[6].lower())
 
     def test_issue_110_closing_merged_on_item_five_groq_en(self):
         trans = """Dear Senior Manager Kim Jin-hong

@@ -197,13 +197,18 @@ def _assign_trans_line_to_group(out: list[str], group: list[int], tline: str) ->
         for idx, sentence in zip(group, sentences):
             out[idx] = sentence
         return
+    if len(sentences) > len(group):
+        for idx, sentence in zip(group[:-1], sentences[: len(group) - 1]):
+            out[idx] = sentence
+        out[group[-1]] = " ".join(sentences[len(group) - 1 :])
+        return
     if len(group) == 2 and len(sentences) == 1:
         split_at = re.search(r"[.!?。！？]\s+", tline)
         if split_at:
             out[group[0]] = tline[: split_at.end()].rstrip()
             out[group[1]] = tline[split_at.end() :].strip()
             return
-    out[group[-1]] = tline
+    out[group[0]] = tline
 
 
 def _flexible_place_trans_on_orig_region(
@@ -337,11 +342,19 @@ def align_translated_line_structure_with_meta(
 
     orig = _split_logical_lines(original_text)
     trans = _split_logical_lines(translated_text)
+    trans_nonempty = [line for line in trans if line.strip()]
+
+    if _numbered_list_line_indices(orig):
+        anchored = _try_align_numbered_list_anchors(orig, trans_nonempty)
+        if anchored is not None:
+            aligned = _join_logical_lines(anchored, original_text)
+            if aligned != translated_text:
+                return aligned, True
+
     if len(orig) == len(trans):
         return translated_text, False
 
     orig_nonempty_count = sum(1 for line in orig if line.strip())
-    trans_nonempty = [line for line in trans if line.strip()]
 
     # Heal model-merged paragraphs: 1 translated line → N source sentences.
     if len(trans_nonempty) == 1 and orig_nonempty_count > 1:
