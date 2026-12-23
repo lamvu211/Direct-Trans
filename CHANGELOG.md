@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.1.21
+- **Translation / Layout Heal**: Do not abort numbered-list anchor alignment when header line counts differ — pack/split prefix text onto the original slots (`_flexible_place_trans_on_orig_region`) and split soft-wrapped rows without leaving blank holes, keeping list markers anchored (`src/translation/layout.py`, `tests/test_numbered_list_layout.py`, #110).
+- **Build**: `APP_VERSION` **3.1.21**; primary installer **`DirectTrans-Setup_v3.1.21.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
+
 ## v3.1.20
 - **Translation / Layout Heal**: Peel a postfix closing line (sign-off such as `Trân trọng.`, `Best regards,`) off the last numbered list item when the provider omits a separate closing line, and place soft-wrapped header text on the first source row instead of leaving a blank first row (`src/translation/layout.py`, `tests/test_numbered_list_layout.py`, #110).
 - **Build**: `APP_VERSION` **3.1.20**; primary installer **`DirectTrans-Setup_v3.1.20.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
