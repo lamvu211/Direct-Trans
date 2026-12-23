@@ -220,6 +220,70 @@ I understood the weight variance history, but the PR Test plan product weight it
 5. Users Manual Evaluation (QA Only): Manual vs unit match → Fail. That is all."""
         self._assert_blank_structure(trans)
 
+    def test_issue_110_prefix_six_lines_still_anchors_list(self):
+        """gemini_vi_2 / groq_en_2: extra header lines must not drop list anchors."""
+        trans = """Kính gửi: Chuyên viên cao cấp Kim Jin-hong
+Đính kèm email.
+
+Xin chào anh.
+Tôi là Won Hong-joo thuộc Đội Quản lý Chất lượng.
+Cảm ơn anh đã hỗ trợ công việc.
+
+Tôi đã hiểu lịch sử liên quan đến nguyên nhân sai lệch trọng lượng mà anh đã đề cập trong email, tuy nhiên, mục "Trọng lượng sản phẩm" trong các hạng mục của Kế hoạch Kiểm tra PR (PR Test plan) bao gồm các nội dung dưới đây. Đề nghị anh xem xét bổ sung phương án đối phó.
+
+1. MRT verification Test: Thông số kỹ thuật trọng lượng Net/Gross
+2. OQC Report: Quản lý giá trị đo thực tế của sản phẩm → Phát hành Báo cáo NG (NG Report)
+3. CS Verification / Specification Inspection Report: Khớp thông số kỹ thuật → Không đạt do không khớp thông số
+4. Outward Prints Check List: Khớp thông số kỹ thuật → Không đạt do không khớp thông số
+5. Users Manual Evaluation(QA Only): Khớp sách hướng dẫn/sản phẩm thực tế → Không đạt do không khớp sản phẩm thực tế. Trân trọng."""
+        self._assert_blank_structure(trans)
+        lines = _split_logical_lines(
+            align_translated_line_structure_with_meta(SOURCE, trans)[0]
+        )
+        self.assertEqual(lines[14], "Trân trọng.")
+
+    def test_issue_110_prefix_three_lines_still_anchors_list(self):
+        """groq_vi_2: merged header must not drop list anchors."""
+        trans = """Kính gửi: Chuyên viên cao cấp Kim Jin-hong
+
+Xin chào anh. Tôi là Won Hong-joo thuộc Đội Quản lý Chất lượng. Cảm ơn anh đã hỗ trợ công việc.
+
+Tôi đã hiểu lịch sử liên quan đến nguyên nhân sai lệch trọng lượng mà anh đã đề cập trong email, tuy nhiên, mục "Trọng lượng sản phẩm" trong các hạng mục của Kế hoạch Kiểm tra PR (PR Test plan) bao gồm các nội dung dưới đây. Đề nghị anh xem xét bổ sung phương án đối phó.
+
+1. MRT verification Test: Thông số kỹ thuật trọng lượng Net/Gross
+2. OQC Report: Quản lý giá trị đo thực tế của sản phẩm → Phát hành Báo cáo NG (NG Report)
+3. CS Verification / Specification Inspection Report: Khớp thông số kỹ thuật → Không đạt do không khớp thông số
+4. Outward Prints Check List: Khớp thông số kỹ thuật → Không đạt do không khớp thông số
+5. Users Manual Evaluation(QA Only): Khớp sách hướng dẫn/sản phẩm thực tế → Không đạt do không khớp sản phẩm thực tế. Trân trọng."""
+        self._assert_blank_structure(trans)
+
+    def test_issue_110_deepseek_en_no_extra_blank_before_list(self):
+        """DeepSeek en: soft-wrapped header rows should not add a blank before the list."""
+        trans = """Dear Mr. Kim Jin-hong,
+
+Hello. This is Won Hong-joo from Quality.
+Thanks for your help.
+
+I understood the weight variance history,
+but the PR Test plan product weight items are listed below. Please add countermeasures.
+
+1. MRT verification Test: Net/Gross weight spec
+2. OQC Report: Measured values → NG report
+3. CS Verification / Specification Inspection Report: Spec match → Fail
+4. Outward Prints Check List: Spec match → Fail
+5. Users Manual Evaluation (QA Only): Manual vs unit match → Fail.
+
+That is all."""
+        aligned, _ = align_translated_line_structure_with_meta(SOURCE, trans)
+        self.assertEqual(
+            [
+                i
+                for i, line in enumerate(_split_logical_lines(aligned))
+                if not line.strip()
+            ],
+            self._orig_blank_indices(),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

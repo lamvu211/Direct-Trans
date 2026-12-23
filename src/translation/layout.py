@@ -171,8 +171,7 @@ def _place_trans_lines_on_orig_slots(
                 for idx, sentence in zip(group, sentences):
                     out[idx] = sentence
             else:
-                # One model line for a soft-wrapped source span: avoid a blank first row.
-                out[group[0]] = tline
+                _assign_trans_line_to_group(out, group, tline)
         return True
     flat_idx = [i for group in slot_groups for i in group]
     if len(trans_lines) == len(flat_idx):
@@ -187,6 +186,78 @@ def _place_trans_lines_on_orig_slots(
             out[idx] = tline
         return True
     return False
+
+
+def _assign_trans_line_to_group(out: list[str], group: list[int], tline: str) -> None:
+    if len(group) == 1:
+        out[group[0]] = tline
+        return
+    sentences = split_into_sentences(tline.strip())
+    if len(sentences) == len(group):
+        for idx, sentence in zip(group, sentences):
+            out[idx] = sentence
+        return
+    if len(group) == 2 and len(sentences) == 1:
+        split_at = re.search(r"[.!?。！？]\s+", tline)
+        if split_at:
+            out[group[0]] = tline[: split_at.end()].rstrip()
+            out[group[1]] = tline[split_at.end() :].strip()
+            return
+    out[group[-1]] = tline
+
+
+def _flexible_place_trans_on_orig_region(
+    out: list[str],
+    orig: list[str],
+    orig_indices: list[int],
+    trans_lines: list[str],
+) -> None:
+    """Map translated header/footer lines onto fixed original slots (count may differ)."""
+    if not orig_indices or not trans_lines:
+        return
+    groups = _group_soft_wrapped_orig_lines(orig, orig_indices)
+    flat_idx = [i for group in groups for i in group]
+
+    if len(trans_lines) == len(groups):
+        for group, tline in zip(groups, trans_lines):
+            _assign_trans_line_to_group(out, group, tline)
+        return
+
+    if len(trans_lines) == len(flat_idx):
+        for idx, tline in zip(flat_idx, trans_lines):
+            out[idx] = tline
+        return
+
+    sentences = split_into_sentences(" ".join(trans_lines))
+    if len(sentences) == len(flat_idx):
+        for idx, sentence in zip(flat_idx, sentences):
+            out[idx] = sentence
+        return
+    if len(sentences) == len(groups):
+        for group, sentence in zip(groups, sentences):
+            _assign_trans_line_to_group(out, group, sentence)
+        return
+
+    if len(trans_lines) > len(flat_idx):
+        packed = list(trans_lines)
+        while len(packed) > len(flat_idx):
+            packed[-2] = f"{packed[-2]} {packed[-1]}".strip()
+            packed.pop()
+        for idx, tline in zip(flat_idx, packed):
+            out[idx] = tline
+        return
+
+    if len(trans_lines) > len(groups):
+        for gi in range(len(groups) - 1):
+            _assign_trans_line_to_group(out, groups[gi], trans_lines[gi])
+        _assign_trans_line_to_group(
+            out, groups[-1], " ".join(trans_lines[len(groups) - 1 :])
+        )
+        return
+
+    for gi, tline in enumerate(trans_lines):
+        if gi < len(groups):
+            _assign_trans_line_to_group(out, groups[gi], tline)
 
 
 def _try_align_numbered_list_anchors(
@@ -233,12 +304,8 @@ def _try_align_numbered_list_anchors(
     for oi, tline in zip(list_orig_idx, trans_list):
         out[oi] = tline
 
-    prefix_groups = _group_soft_wrapped_orig_lines(orig, prefix_orig_idx)
-    if not _place_trans_lines_on_orig_slots(out, prefix_groups, prefix_trans, orig):
-        return None
-    postfix_groups = _group_soft_wrapped_orig_lines(orig, postfix_orig_idx)
-    if not _place_trans_lines_on_orig_slots(out, postfix_groups, postfix_trans, orig):
-        return None
+    _flexible_place_trans_on_orig_region(out, orig, prefix_orig_idx, prefix_trans)
+    _flexible_place_trans_on_orig_region(out, orig, postfix_orig_idx, postfix_trans)
 
     return out
 
