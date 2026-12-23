@@ -9,6 +9,7 @@ import unittest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../src")))
 
 from translation.layout import (
+    _split_logical_lines,
     align_translated_line_structure_with_meta,
     finalize_translation_output,
     split_into_sentences,
@@ -106,6 +107,54 @@ class TestNumberedListLayoutHeal(unittest.TestCase):
         self.assertIn("\n1. MRT verification Test", text)
         self.assertNotIn("Net/Gross 2.", text)
         self.assertNotIn("NG Report) 3.", text)
+
+    def _orig_blank_indices(self) -> list[int]:
+        return [
+            i
+            for i, line in enumerate(_split_logical_lines(SOURCE))
+            if not line.strip()
+        ]
+
+    def test_issue_107_blank_lines_match_source_for_merged_gemini(self):
+        """Blank lines must not drift around a 1..N list when the header is merged."""
+        aligned, _ = align_translated_line_structure_with_meta(
+            SOURCE, MERGED_GEMINI_VI
+        )
+        aligned_blanks = [
+            i
+            for i, line in enumerate(_split_logical_lines(aligned))
+            if not line.strip()
+        ]
+        self.assertEqual(aligned_blanks, self._orig_blank_indices())
+        lines = _split_logical_lines(aligned)
+        self.assertTrue(lines[8].startswith("1. MRT verification Test"))
+        self.assertTrue(lines[12].startswith("5. Users Manual Evaluation"))
+        self.assertEqual(lines[14].strip(), "Trân trọng.")
+        self.assertNotIn("\n\n2. OQC", aligned)
+
+    def test_issue_107_single_merged_header_line_maps_on_wrapped_source(self):
+        """Comma-wrapped Korean lines map to one model line without shifting list blanks."""
+        trans = """Kính gửi: Chuyên viên cấp cao Kim Jin-hong
+
+Xin chào anh/chị, tôi là Won Hong-joo thuộc bộ phận Quản lý Chất lượng.
+Cảm ơn anh/chị đã hỗ trợ công việc.
+
+Tôi đã hiểu về diễn biến liên quan đến nguyên nhân lệch trọng lượng mà anh/chị đã đề cập trong email, tuy nhiên, các hạng mục liên quan đến "trọng lượng sản phẩm" trong danh mục Kế hoạch Kiểm tra PR (PR Test plan) bao gồm các nội dung dưới đây. Tôi xin đề nghị xem xét bổ sung phương án ứng phó.
+
+1. MRT verification Test: Thông số kỹ thuật trọng lượng Net/Gross
+2. OQC Report: Quản lý giá trị đo thực tế của sản phẩm → Phát hành NG Report
+3. CS Verification / Specification Inspection Report: Khớp thông số kỹ thuật → Không đạt do không khớp thông số kỹ thuật
+4. Outward Prints Check List: Khớp thông số kỹ thuật → Không đạt do không khớp thông số kỹ thuật
+5. Users Manual Evaluation(QA Only): Khớp giữa sách hướng dẫn và sản phẩm thực tế → Không đạt do sản phẩm thực tế không khớp
+
+Trân trọng."""
+        aligned, _ = align_translated_line_structure_with_meta(SOURCE, trans)
+        aligned_blanks = [
+            i
+            for i, line in enumerate(_split_logical_lines(aligned))
+            if not line.strip()
+        ]
+        self.assertEqual(aligned_blanks, self._orig_blank_indices())
 
 
 if __name__ == "__main__":

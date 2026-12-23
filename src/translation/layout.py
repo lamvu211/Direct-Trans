@@ -10,6 +10,8 @@ from translation.parsed import ParsedTranslation, ParsedTranslationMeta
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？])(?<!\d\.)\s+")
 # Keep each numbered item as its own chunk when a merged line contains "1. ... 2. ...".
 _LIST_ITEM_SPLIT_RE = re.compile(r"\s+(?=\d{1,3}[.)]\s)")
+_NUMBERED_LIST_LINE_RE = re.compile(r"^(?P<num>\d{1,3})[.)]\s+")
+_ORIG_LINE_CONTINUATION_RE = re.compile(r"[,，、]$")
 
 _LAYOUT_HEAL_WARNING = (
     "Line count differed from source; applied sentence-aware line split."
@@ -44,6 +46,144 @@ def split_into_sentences(text: str) -> list[str]:
             if item:
                 chunks.append(item)
     return chunks
+
+
+def _numbered_list_line_indices(lines: list[str]) -> list[int]:
+    """Indices of a leading 1..N numbered list block (at least two items)."""
+    indices: list[int] = []
+    expected = 1
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped:
+            if indices:
+                break
+            continue
+        match = _NUMBERED_LIST_LINE_RE.match(stripped)
+        if not match:
+            if indices:
+                break
+            continue
+        num = int(match.group("num"))
+        if num == expected:
+            indices.append(i)
+            expected += 1
+        elif num == 1 and not indices:
+            indices = [i]
+            expected = 2
+        else:
+            break
+    return indices if len(indices) >= 2 else []
+
+
+def _trans_nonempty_numbered_items(trans_nonempty: list[str]) -> list[str]:
+    return [
+        line
+        for line in trans_nonempty
+        if _NUMBERED_LIST_LINE_RE.match(line.strip())
+    ]
+
+
+def _group_soft_wrapped_orig_lines(
+    orig: list[str], orig_indices: list[int]
+) -> list[list[int]]:
+    """Treat comma-wrapped source lines as one logical line for mapping."""
+    if not orig_indices:
+        return []
+    groups: list[list[int]] = []
+    i = 0
+    while i < len(orig_indices):
+        group = [orig_indices[i]]
+        while i + 1 < len(orig_indices):
+            cur = orig[orig_indices[i]].rstrip()
+            if _ORIG_LINE_CONTINUATION_RE.search(cur):
+                i += 1
+                group.append(orig_indices[i])
+            else:
+                break
+        groups.append(group)
+        i += 1
+    return groups
+
+
+def _place_trans_lines_on_orig_slots(
+    out: list[str],
+    slot_groups: list[list[int]],
+    trans_lines: list[str],
+    orig: list[str],
+) -> bool:
+    if not slot_groups:
+        return not trans_lines
+    if len(trans_lines) == len(slot_groups):
+        for group, tline in zip(slot_groups, trans_lines):
+            if len(group) == 1:
+                out[group[0]] = tline
+                continue
+            sentences = split_into_sentences(tline.strip())
+            if len(sentences) == len(group):
+                for idx, sentence in zip(group, sentences):
+                    out[idx] = sentence
+            else:
+                out[group[-1]] = tline
+        return True
+    flat_idx = [i for group in slot_groups for i in group]
+    if len(trans_lines) == len(flat_idx):
+        for idx, tline in zip(flat_idx, trans_lines):
+            out[idx] = tline
+        return True
+    sentences = split_into_sentences(" ".join(trans_lines))
+    flat_lines = [orig[i] for i in flat_idx]
+    if len(sentences) == len(flat_lines):
+        filled = _distribute_sentences_to_orig(flat_lines, sentences)
+        for idx, tline in zip(flat_idx, filled):
+            out[idx] = tline
+        return True
+    return False
+
+
+def _try_align_numbered_list_anchors(
+    orig: list[str], trans_nonempty: list[str]
+) -> list[str] | None:
+    """
+    Map translated text onto original line slots when both share a 1..N list block.
+    Fixes blank-line drift when the model merges header lines but keeps list items.
+    """
+    list_orig_idx = _numbered_list_line_indices(orig)
+    if not list_orig_idx:
+        return None
+
+    trans_list = _trans_nonempty_numbered_items(trans_nonempty)
+    if len(trans_list) != len(list_orig_idx):
+        return None
+
+    for orig_i, tline in zip(list_orig_idx, trans_list):
+        om = _NUMBERED_LIST_LINE_RE.match(orig[orig_i].strip())
+        tm = _NUMBERED_LIST_LINE_RE.match(tline.strip())
+        if not om or not tm or om.group("num") != tm.group("num"):
+            return None
+
+    first_list = list_orig_idx[0]
+    last_list = list_orig_idx[-1]
+    prefix_orig_idx = [i for i in range(first_list) if orig[i].strip()]
+    postfix_orig_idx = [i for i in range(last_list + 1, len(orig)) if orig[i].strip()]
+
+    list_start_t = trans_nonempty.index(trans_list[0])
+    list_end_t = trans_nonempty.index(trans_list[-1]) + 1
+    prefix_trans = trans_nonempty[:list_start_t]
+    postfix_trans = trans_nonempty[list_end_t:]
+
+    out: list[str] = [""] * len(orig)
+
+    for oi, tline in zip(list_orig_idx, trans_list):
+        out[oi] = tline
+
+    prefix_groups = _group_soft_wrapped_orig_lines(orig, prefix_orig_idx)
+    if not _place_trans_lines_on_orig_slots(out, prefix_groups, prefix_trans, orig):
+        return None
+    postfix_groups = _group_soft_wrapped_orig_lines(orig, postfix_orig_idx)
+    if not _place_trans_lines_on_orig_slots(out, postfix_groups, postfix_trans, orig):
+        return None
+
+    return out
 
 
 def _distribute_sentences_to_orig(orig: list[str], sentences: list[str]) -> list[str]:
@@ -92,6 +232,10 @@ def align_translated_line_structure_with_meta(
         if len(sentences) == orig_nonempty_count:
             healed = _distribute_sentences_to_orig(orig, sentences)
             return _join_logical_lines(healed, original_text), True
+
+    anchored = _try_align_numbered_list_anchors(orig, trans_nonempty)
+    if anchored is not None:
+        return _join_logical_lines(anchored, original_text), True
 
     # Legacy 1:1 nonempty mapping (blank lines from source preserved).
     out: list[str] = []
