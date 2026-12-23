@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.1.19
+- **Translation / Layout Heal**: Keep blank lines around numbered lists when a source header line merges/wraps — anchor L5 layout mapping on the leading `1..N` numbered list items and treat comma-continued source lines as one logical line, so the legacy 1:1 nonempty mapping no longer shifts blank lines between list items (`src/translation/layout.py`, `tests/test_numbered_list_layout.py`, #107).
+- **Build**: `APP_VERSION` **3.1.19**; primary installer **`DirectTrans-Setup_v3.1.19.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
+
 ## v3.1.18
 - **Translation / Layout Heal**: Prevent numbered list markers (`1. `, `2. `, etc.) from being treated as sentence endings in `split_into_sentences()` (`src/translation/layout.py`), keeping each numbered item intact with its marker during L5 layout alignment when provider output merges lines (#103).
 - **Build**: `APP_VERSION` **3.1.18**; primary installer **`DirectTrans-Setup_v3.1.18.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
