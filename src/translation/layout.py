@@ -6,7 +6,10 @@ import re
 
 from translation.parsed import ParsedTranslation, ParsedTranslationMeta
 
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？])\s+")
+# Split on sentence punctuation + space, but not after numbered markers ("1. Item").
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？])(?<!\d\.)\s+")
+# Keep each numbered item as its own chunk when a merged line contains "1. ... 2. ...".
+_LIST_ITEM_SPLIT_RE = re.compile(r"\s+(?=\d{1,3}[.)]\s)")
 
 _LAYOUT_HEAL_WARNING = (
     "Line count differed from source; applied sentence-aware line split."
@@ -31,8 +34,16 @@ def split_into_sentences(text: str) -> list[str]:
     stripped = text.strip()
     if not stripped:
         return []
-    parts = _SENTENCE_SPLIT_RE.split(stripped)
-    return [part.strip() for part in parts if part.strip()]
+    chunks: list[str] = []
+    for sentence in _SENTENCE_SPLIT_RE.split(stripped):
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        for item in _LIST_ITEM_SPLIT_RE.split(sentence):
+            item = item.strip()
+            if item:
+                chunks.append(item)
+    return chunks
 
 
 def _distribute_sentences_to_orig(orig: list[str], sentences: list[str]) -> list[str]:
