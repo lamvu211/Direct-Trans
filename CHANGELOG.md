@@ -1,5 +1,9 @@
 # Changelog
 
+## v3.1.18
+- **Translation / Layout Heal**: Prevent numbered list markers (`1. `, `2. `, etc.) from being treated as sentence endings in `split_into_sentences()` (`src/translation/layout.py`), keeping each numbered item intact with its marker during L5 layout alignment when provider output merges lines (#103).
+- **Build**: `APP_VERSION` **3.1.18**; primary installer **`DirectTrans-Setup_v3.1.18.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
+
 ## v3.1.17
 - **Installer / Uninstall Dialog UI**: Redesigned the custom Uninstall confirmation dialog in `InitializeUninstall()` (`installer/directtrans.iss`) to eliminate double-DPI form oversizing (`CreateCustomForm` vs `ScaleX`/`ScaleY`), added a fixed `bsDialog` layout with stock warning icon, bold title, auto-sized description, `TBevel` divider, symmetric footer (`Continue` default + `Cancel` right-aligned), and dynamic `ClientHeight` fit (#100).
 - **Build**: `APP_VERSION` **3.1.17**; primary installer **`DirectTrans-Setup_v3.1.17.exe`** (with `release-manifest.json` and `SHA256SUMS.txt`).
